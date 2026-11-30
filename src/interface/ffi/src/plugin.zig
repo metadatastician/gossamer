@@ -170,11 +170,29 @@ fn vtable_emit_binary(handle_ptr: u64, event_name: [*:0]const u8, data: [*]const
     return @intFromEnum(gossamer_emit_binary(handle_ptr, event_name, data, data_len));
 }
 
+// Look up the plugin-owned channel while the registry still owns a reference.
+// A late vtable registration must never resolve a retired raw channel pointer.
+fn admitRegistration(channel_ptr: u64) ?*main.ChannelHandle {
+    registry_mutex.lock();
+    defer registry_mutex.unlock();
+    for (plugin_registry) |entry| {
+        if (!entry.loaded or entry.channel != channel_ptr) continue;
+        const channel = main.channelFromU64(channel_ptr).?;
+        if (channel.beginCall()) return channel;
+    }
+    main.setError("Plugin channel is closed");
+    return null;
+}
+
 fn vtable_channel_bind(channel_ptr: u64, name: [*:0]const u8, callback: ?*const fn ([*:0]const u8, ?*anyopaque) callconv(.c) [*:0]const u8, user_data: ?*anyopaque) callconv(.c) c_int {
+    const channel = admitRegistration(channel_ptr) orelse return @intFromEnum(Result.@"error");
+    defer channel.endCall();
     return @intFromEnum(gossamer_channel_bind(channel_ptr, name, callback, user_data));
 }
 
 fn vtable_channel_bind_async(channel_ptr: u64, name: [*:0]const u8, callback: ?*const fn ([*:0]const u8, ?*anyopaque) callconv(.c) [*:0]const u8, user_data: ?*anyopaque) callconv(.c) c_int {
+    const channel = admitRegistration(channel_ptr) orelse return @intFromEnum(Result.@"error");
+    defer channel.endCall();
     return @intFromEnum(gossamer_channel_bind_async(channel_ptr, name, callback, user_data));
 }
 

@@ -1019,17 +1019,16 @@ const WebMessageHandler = extern struct {
             sendIPCError(handle, id, "No handler bound for command");
             return S_OK;
         };
-        if (!@import("plugin.zig").isPluginLoaded(callback.plugin_id)) {
-            sendIPCError(handle, id, "Plugin unloaded — handler no longer available");
+        if (!callback.beginCall()) {
+            sendIPCError(handle, id, callback.unavailableMessage());
             return S_OK;
         }
+        defer callback.endCall();
 
         // Invoke the callback
         const payload_z = allocator.dupeZ(u8, payload) catch return S_OK;
         defer allocator.free(payload_z);
 
-        if (!callback.beginCall()) return S_OK;
-        defer callback.endCall();
         const response_ptr = callback.callback(payload_z, callback.user_data);
         if (@intFromPtr(response_ptr) == 0) {
             sendIPCError(handle, id, "Sync callback returned null");

@@ -979,6 +979,8 @@ test "display: registered plugin rejects new calls and stays loaded through its 
         const reply = Probe.binding.callback("{}", Probe.binding.user_data);
         try testing.expectEqualStrings("fixture reply", std.mem.span(reply));
         try testing.expect(Probe.refused);
+        try testing.expect(!handle.bindings.contains("late.sync"));
+        try testing.expect(!handle.bindings.contains("late.async"));
         try testing.expect(!gossamer.plugin.isPluginLoaded(Probe.id));
         try testing.expect(Probe.resident());
     }

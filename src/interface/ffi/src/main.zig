@@ -312,7 +312,12 @@ pub const BindingEntry = struct {
     /// unloaded, the IPC call returns a clean error instead of crashing.
     plugin_id: u32 = 0,
 
+    pub fn unavailableMessage(self: BindingEntry) []const u8 {
+        return if (self.plugin_id == 0) "IPC channel closed" else "Plugin unloaded — handler no longer available";
+    }
+
     pub fn beginCall(self: BindingEntry) bool {
+        if (!plugin.isPluginLoaded(self.plugin_id)) return false;
         return if (self.channel) |channel| channel.beginCall() else true;
     }
 
@@ -486,12 +491,6 @@ pub const ChannelHandle = struct {
     cleanup_callback: ?*const fn (?*anyopaque) callconv(.c) void = null,
     cleanup_data: ?*anyopaque = null,
 
-    fn isOpen(self: *ChannelHandle) bool {
-        self.mutex.lock();
-        defer self.mutex.unlock();
-        return self.open;
-    }
-
     fn retain(self: *ChannelHandle) void {
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -529,14 +528,22 @@ pub const ChannelHandle = struct {
     }
 
     fn bind(self: *ChannelHandle, name: [:0]u8, entry: BindingEntry) !void {
-        const slot = try self.parent.bindings.getOrPut(name);
-        self.retain(); // Bindings keep a closed channel alive until window teardown.
-        if (slot.found_existing) {
-            self.allocator.free(name);
-            if (slot.value_ptr.channel) |old| old.release();
+        self.mutex.lock();
+        if (!self.open) {
+            self.mutex.unlock();
+            return error.ChannelClosed;
         }
+        const slot = self.parent.bindings.getOrPut(name) catch |err| {
+            self.mutex.unlock();
+            return err;
+        };
+        const previous = if (slot.found_existing) slot.value_ptr.channel else null;
+        if (slot.found_existing) self.allocator.free(name);
+        self.references += 1; // Bindings retain the channel until replacement or teardown.
         slot.value_ptr.* = entry;
         slot.value_ptr.plugin_id = self.plugin_id;
+        self.mutex.unlock();
+        if (previous) |old| old.release();
     }
 };
 
@@ -3061,10 +3068,11 @@ pub export fn gossamer_channel_bind(
         return .null_pointer;
     };
 
-    if (!channel.isOpen()) {
+    if (!channel.beginCall()) {
         setError("Channel is closed");
         return .@"error";
     }
+    defer channel.endCall();
 
     const cb = callback orelse {
         setError("Null callback");
@@ -3093,8 +3101,12 @@ pub export fn gossamer_channel_bind(
         .callback = cb,
         .user_data = user_data,
         .channel = channel,
-    }) catch {
+    }) catch |err| {
         channel.allocator.free(duped_name);
+        if (err == error.ChannelClosed) {
+            setError("Channel is closed");
+            return .@"error";
+        }
         setError("Failed to register binding");
         return .out_of_memory;
     };
@@ -3127,10 +3139,11 @@ pub export fn gossamer_channel_bind_async(
         return .null_pointer;
     };
 
-    if (!channel.isOpen()) {
+    if (!channel.beginCall()) {
         setError("Channel is closed");
         return .@"error";
     }
+    defer channel.endCall();
 
     const cb = callback orelse {
         setError("Null callback");
@@ -3161,8 +3174,12 @@ pub export fn gossamer_channel_bind_async(
         .user_data = user_data,
         .channel = channel,
         .run_async = true,
-    }) catch {
+    }) catch |err| {
         channel.allocator.free(duped_name);
+        if (err == error.ChannelClosed) {
+            setError("Channel is closed");
+            return .@"error";
+        }
         setError("Failed to register async binding");
         return .out_of_memory;
     };

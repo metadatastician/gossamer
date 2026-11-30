@@ -590,14 +590,12 @@ fn onIPCMessage(
         return;
     };
 
-    // Plugin liveness check — if the binding was registered by a plugin
-    // that has since been unloaded, return a clean error instead of
-    // calling into freed code (use-after-free prevention).
-    const plugin_mod = @import("plugin.zig");
-    if (!plugin_mod.isPluginLoaded(entry.plugin_id)) {
-        sendIPCError(handle, id, "Plugin unloaded — handler no longer available");
+    if (!entry.beginCall()) {
+        sendIPCError(handle, id, entry.unavailableMessage());
         return;
     }
+    var worker_owns_call = false;
+    defer if (!worker_owns_call) entry.endCall();
 
     // ─── Async dispatch path ───
     // If the binding is marked async, spawn a worker thread so the
@@ -643,20 +641,10 @@ fn onIPCMessage(
             .channel = entry.channel,
         };
 
-        // Reserve channel lifetime before spawning, including queued workers.
-        if (!entry.beginCall()) {
-            allocator.free(payload_duped);
-            allocator.free(id_duped);
-            allocator.destroy(ctx);
-            async_ipc.releaseSlot(slot);
-            return;
-        }
-
         // Spawn worker thread — the callback runs off the GTK main thread.
         // detach() so the OS reclaims the thread stack when the worker exits;
         // we never join (response arrives via g_idle_add instead).
         const t = std.Thread.spawn(.{}, asyncWorkerFn, .{ctx}) catch {
-            entry.endCall();
             allocator.free(payload_duped);
             allocator.free(id_duped);
             allocator.destroy(ctx);
@@ -664,6 +652,7 @@ fn onIPCMessage(
             sendIPCError(handle, id, "Failed to spawn worker thread");
             return;
         };
+        worker_owns_call = true;
         t.detach();
 
         // The worker thread owns ctx from here. Response will arrive via
@@ -681,8 +670,6 @@ fn onIPCMessage(
 
     // Invoke the callback with user data.
     // Guard against null returns: std.mem.span on a null sentinel pointer is UB.
-    if (!entry.beginCall()) return;
-    defer entry.endCall();
     const response_ptr = entry.callback(payload_z, entry.user_data);
     if (@intFromPtr(response_ptr) == 0) {
         sendIPCError(handle, id, "Sync callback returned null");
