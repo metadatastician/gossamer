@@ -296,7 +296,7 @@ pub const BindingCallback = *const fn ([*:0]const u8, ?*anyopaque) callconv(.c) 
 ///                     delivered back to JS via g_idle_add when it completes
 ///
 /// The `plugin_id` field tracks which plugin registered this binding.
-/// When a plugin is unloaded, all bindings with its plugin_id are removed.
+/// A closed plugin channel rejects its bindings until replacement or window teardown.
 /// The IPC dispatcher checks plugin liveness before invoking the callback
 /// to prevent use-after-free on unloaded plugin code.
 pub const BindingEntry = struct {
@@ -480,10 +480,17 @@ pub const ChannelHandle = struct {
     /// Allocator
     allocator: std.mem.Allocator,
     mutex: std.Thread.Mutex = .{},
+    plugin_id: u32 = 0,
     references: usize = 1,
     inflight: usize = 0,
     cleanup_callback: ?*const fn (?*anyopaque) callconv(.c) void = null,
     cleanup_data: ?*anyopaque = null,
+
+    fn isOpen(self: *ChannelHandle) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.open;
+    }
 
     fn retain(self: *ChannelHandle) void {
         self.mutex.lock();
@@ -529,6 +536,7 @@ pub const ChannelHandle = struct {
             if (slot.value_ptr.channel) |old| old.release();
         }
         slot.value_ptr.* = entry;
+        slot.value_ptr.plugin_id = self.plugin_id;
     }
 };
 
@@ -3053,7 +3061,7 @@ pub export fn gossamer_channel_bind(
         return .null_pointer;
     };
 
-    if (!channel.open) {
+    if (!channel.isOpen()) {
         setError("Channel is closed");
         return .@"error";
     }
@@ -3119,7 +3127,7 @@ pub export fn gossamer_channel_bind_async(
         return .null_pointer;
     };
 
-    if (!channel.open) {
+    if (!channel.isOpen()) {
         setError("Channel is closed");
         return .@"error";
     }
@@ -3614,7 +3622,7 @@ pub fn ptrFromU64(val: u64) ?*GossamerHandle {
 }
 
 /// Convert a u64 from Idris2 FFI to a typed ChannelHandle pointer.
-fn channelFromU64(val: u64) ?*ChannelHandle {
+pub fn channelFromU64(val: u64) ?*ChannelHandle {
     if (val == 0) return null;
     return @ptrFromInt(@as(usize, @intCast(val)));
 }

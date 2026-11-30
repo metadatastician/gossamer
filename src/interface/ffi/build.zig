@@ -216,6 +216,15 @@ pub fn build(b: *std.Build) void {
 
     linkPlatformLibs(b, display_test_module, target, android_ndk);
 
+    if (target.result.os.tag == .linux and target.result.abi != .android and target.result.abi != .androideabi) {
+        const fixture_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+        fixture_module.addCSourceFile(.{ .file = b.path("test/plugin_fixture.c") });
+        const fixture = b.addLibrary(.{ .name = "unload_fixture", .linkage = .dynamic, .root_module = fixture_module });
+        const fixture_options = b.addOptions();
+        fixture_options.addOptionPath("path", fixture.getEmittedBin());
+        display_test_module.addOptions("plugin_fixture", fixture_options);
+    }
+
     const display_tests = b.addTest(.{
         .root_module = display_test_module,
     });
