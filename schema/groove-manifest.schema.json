@@ -27,6 +27,12 @@
       "description": "Semantic version of the service.",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
     },
+    "mode": {
+      "type": "string",
+      "enum": ["active", "passive"],
+      "default": "active",
+      "description": "Groove v1 discovery mode. Active services expose an HTTP server. Passive services are CLIs or libraries."
+    },
     "capabilities": {
       "type": "object",
       "description": "Map of capability names to their configuration. Names MUST match Groove.idr CapabilityType wire names (capabilityName function).",

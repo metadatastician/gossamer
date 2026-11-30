@@ -56,7 +56,7 @@ jobs:
       - name: Install native build and headless-display prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake perl libssl-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+          sudo apt-get install -y build-essential cmake perl libssl-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth python3-jsonschema
       - name: Record both exact revisions and toolchains
         run: |
           git -C burble rev-parse HEAD
@@ -65,6 +65,9 @@ jobs:
           elixir --version
           bun --version
           echo "ZIG=$(command -v zig)" >> "$GITHUB_ENV"
+      - name: Validate and parse both published Groove manifests
+        working-directory: gossamer
+        run: PYTHON=/usr/bin/python3 bash tests/check-groove-manifests.sh ../burble
       - name: Real endpoint pairing and authenticated voice adapter
         working-directory: burble/server
         run: bash integration/check_gossamer_pairing.sh
