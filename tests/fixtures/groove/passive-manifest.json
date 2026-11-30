@@ -1,0 +1,20 @@
+{
+  "applicability": [
+    "individual",
+    "team"
+  ],
+  "capabilities": {
+    "primary": {
+      "description": "TODO: describe this service's primary capability",
+      "panel_compatible": true,
+      "protocol": "cli",
+      "requires_auth": false,
+      "type": "custom"
+    }
+  },
+  "consumes": [],
+  "groove_version": "1",
+  "mode": "passive",
+  "service_id": "passive-example",
+  "service_version": "0.1.0"
+}

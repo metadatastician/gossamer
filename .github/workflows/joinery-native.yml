@@ -43,6 +43,14 @@ jobs:
         with:
           path: gossamer
           persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: metadatastician/groove
+          ref: 7b38d8a88179d0498c3d741d522a46fa7f365bff
+          path: groove
+          sparse-checkout: examples/passive-manifest.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: erlef/setup-beam@v1.24.1
         with:
           otp-version: '27.3.4.2'
@@ -65,9 +73,11 @@ jobs:
           elixir --version
           bun --version
           echo "ZIG=$(command -v zig)" >> "$GITHUB_ENV"
-      - name: Validate and parse both published Groove manifests
+      - name: Validate and parse published and generated Groove manifests
         working-directory: gossamer
-        run: PYTHON=/usr/bin/python3 bash tests/check-groove-manifests.sh ../burble
+        run: |
+          cmp tests/fixtures/groove/passive-manifest.json ../groove/examples/passive-manifest.json
+          PYTHON=/usr/bin/python3 bash tests/check-groove-manifests.sh ../burble
       - name: Real endpoint pairing and authenticated voice adapter
         working-directory: burble/server
         run: bash integration/check_gossamer_pairing.sh
