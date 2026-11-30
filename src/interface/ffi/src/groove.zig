@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const main = @import("main.zig");
+const Discovery = @import("discovery_manifest.zig");
 
 /// Number of well-known groove targets.
 /// Pub so main.zig's session API can bounds-check target indices.
@@ -28,12 +29,6 @@ const MAX_MANIFEST: usize = 16 * 1024;
 
 /// Maximum response buffer (manifest + HTTP headers).
 const MAX_RESPONSE: usize = MAX_MANIFEST + 2048;
-
-/// Maximum number of capability names per target.
-const MAX_CAPS: usize = 32;
-
-/// Maximum capability name length.
-const MAX_CAP_NAME: usize = 64;
 
 /// Well-known groove targets: index → (port, service_id).
 ///
@@ -70,9 +65,7 @@ const GrooveState = struct {
     status: Status = .not_found,
     manifest: [MAX_MANIFEST]u8 = [_]u8{0} ** MAX_MANIFEST,
     manifest_len: usize = 0,
-    /// Parsed capability names from the manifest.
-    cap_names: [MAX_CAPS][MAX_CAP_NAME]u8 = [_][MAX_CAP_NAME]u8{[_]u8{0} ** MAX_CAP_NAME} ** MAX_CAPS,
-    cap_count: usize = 0,
+    discovery: Discovery = .{},
 };
 
 /// Global groove registry.
@@ -138,179 +131,19 @@ fn probeTarget(idx: usize) void {
         return;
     }
 
-    // Store the manifest JSON.
+    registerManifest(idx, body);
+}
+
+/// Publish the raw manifest and its lookup table together after a bounded probe.
+fn registerManifest(idx: usize, body: []const u8) void {
+    const discovery = Discovery.parse(std.heap.page_allocator, body) catch {
+        grooves[idx] = .{};
+        return;
+    };
     @memcpy(grooves[idx].manifest[0..body.len], body);
     grooves[idx].manifest_len = body.len;
+    grooves[idx].discovery = discovery;
     grooves[idx].status = .connected;
-
-    // Parse capability names from the manifest for fast lookup.
-    parseCapabilities(idx);
-}
-
-/// Extract capability names from the manifest JSON.
-///
-/// Supports the canonical object format defined in groove-manifest.schema.json:
-///   "capabilities": { "voice": { "type": "voice", ... }, ... }
-///
-/// Extracts the "type" field from each capability value object, which is what
-/// consumers use for capability lookup. Falls back to extracting the object
-/// key name if no "type" field is found.
-///
-/// Also supports legacy array format as a fallback for forward compatibility:
-///   "capabilities": [ { "name": "...", "type": "..." }, ... ]
-fn parseCapabilities(idx: usize) void {
-    const json = grooves[idx].manifest[0..grooves[idx].manifest_len];
-    grooves[idx].cap_count = 0;
-
-    // Find "capabilities" key.
-    const caps_key = "\"capabilities\"";
-    const caps_start = std.mem.indexOf(u8, json, caps_key) orelse return;
-    const after_key = caps_start + caps_key.len;
-
-    // Skip whitespace and colon after the key.
-    var pos = after_key;
-    while (pos < json.len and (json[pos] == ' ' or json[pos] == ':' or json[pos] == '\n' or json[pos] == '\r' or json[pos] == '\t')) : (pos += 1) {}
-    if (pos >= json.len) return;
-
-    if (json[pos] == '{') {
-        // Canonical object format: extract "type" field from each value object,
-        // falling back to the object key name.
-        parseCapabilitiesObject(idx, json, pos);
-    } else if (json[pos] == '[') {
-        // Legacy array format: extract "type" or "name" field from each element.
-        parseCapabilitiesArray(idx, json, pos);
-    }
-}
-
-/// Parse capabilities from the canonical object format.
-/// Extracts the "type" field value from each capability sub-object.
-/// If no "type" field is found, uses the object key as the capability name.
-fn parseCapabilitiesObject(idx: usize, json: []const u8, start: usize) void {
-    var pos = start + 1; // skip opening '{'
-
-    var depth: usize = 1;
-    while (pos < json.len and depth > 0) {
-        if (json[pos] == '{') {
-            depth += 1;
-            if (depth == 2) {
-                // Entered a capability value object — search for "type" field.
-                var obj_depth: usize = 1;
-                var scan = pos + 1;
-                while (scan < json.len and obj_depth > 0) {
-                    if (json[scan] == '{') {
-                        obj_depth += 1;
-                    } else if (json[scan] == '}') {
-                        obj_depth -= 1;
-                    } else if (obj_depth == 1) {
-                        // Look for "type" key at this level.
-                        if (matchJsonKey(json, scan, "type")) |val_start| {
-                            if (extractJsonString(json, val_start)) |type_val| {
-                                addCapName(idx, type_val.ptr, type_val.len);
-                            }
-                        }
-                    }
-                    scan += 1;
-                }
-                // If no "type" field found, the key name was already skipped
-                // past — we cannot recover it here. This is fine because all
-                // schema-conforming manifests have "type".
-            }
-        } else if (json[pos] == '}') {
-            depth -= 1;
-        }
-        pos += 1;
-    }
-}
-
-/// Parse capabilities from the legacy array format.
-/// Extracts the "type" or "name" field from each array element object.
-fn parseCapabilitiesArray(idx: usize, json: []const u8, start: usize) void {
-    var pos = start + 1; // skip opening '['
-    var depth: usize = 1;
-
-    while (pos < json.len and depth > 0) {
-        if (json[pos] == '[') {
-            depth += 1;
-        } else if (json[pos] == ']') {
-            depth -= 1;
-        } else if (json[pos] == '{' and depth == 1) {
-            // Found an element object — look for "type" then "name".
-            var obj_depth: usize = 1;
-            var scan = pos + 1;
-            var found = false;
-            while (scan < json.len and obj_depth > 0) {
-                if (json[scan] == '{') {
-                    obj_depth += 1;
-                } else if (json[scan] == '}') {
-                    obj_depth -= 1;
-                } else if (obj_depth == 1 and !found) {
-                    // Prefer "type", fall back to "name".
-                    if (matchJsonKey(json, scan, "type")) |val_start| {
-                        if (extractJsonString(json, val_start)) |val| {
-                            addCapName(idx, val.ptr, val.len);
-                            found = true;
-                        }
-                    } else if (matchJsonKey(json, scan, "name")) |val_start| {
-                        if (extractJsonString(json, val_start)) |val| {
-                            addCapName(idx, val.ptr, val.len);
-                            found = true;
-                        }
-                    }
-                }
-                scan += 1;
-            }
-        }
-        pos += 1;
-    }
-}
-
-/// Check if position in JSON is the start of a specific key.
-/// Returns the position after the colon (start of value) if matched, null otherwise.
-fn matchJsonKey(json: []const u8, pos: usize, key: []const u8) ?usize {
-    if (pos >= json.len or json[pos] != '"') return null;
-    const after_quote = pos + 1;
-    if (after_quote + key.len >= json.len) return null;
-    if (!std.mem.eql(u8, json[after_quote .. after_quote + key.len], key)) return null;
-    if (after_quote + key.len >= json.len or json[after_quote + key.len] != '"') return null;
-    // Skip past closing quote, optional whitespace, and colon.
-    var p = after_quote + key.len + 1;
-    while (p < json.len and (json[p] == ' ' or json[p] == ':' or json[p] == '\n' or json[p] == '\r' or json[p] == '\t')) : (p += 1) {}
-    return p;
-}
-
-/// Extract a JSON string value starting at the given position.
-/// Returns the string contents (without quotes) as a slice, or null.
-fn extractJsonString(json: []const u8, pos: usize) ?[]const u8 {
-    if (pos >= json.len or json[pos] != '"') return null;
-    const start = pos + 1;
-    var end = start;
-    while (end < json.len and json[end] != '"') : (end += 1) {}
-    if (end >= json.len) return null;
-    if (end == start) return null;
-    return json[start..end];
-}
-
-/// Add a capability name to the groove state for a given target index.
-fn addCapName(idx: usize, ptr: [*]const u8, len: usize) void {
-    if (len == 0 or len >= MAX_CAP_NAME or grooves[idx].cap_count >= MAX_CAPS) return;
-    const ci = grooves[idx].cap_count;
-    @memcpy(grooves[idx].cap_names[ci][0..len], ptr[0..len]);
-    grooves[idx].cap_names[ci][len] = 0;
-    grooves[idx].cap_count += 1;
-}
-
-/// Check if a groove target has a specific capability by name.
-fn hasCapability(idx: usize, name: []const u8) bool {
-    for (0..grooves[idx].cap_count) |ci| {
-        const cap = &grooves[idx].cap_names[ci];
-        // Find null terminator.
-        var len: usize = 0;
-        while (len < MAX_CAP_NAME and cap[len] != 0) : (len += 1) {}
-        if (len == name.len and std.mem.eql(u8, cap[0..len], name)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 //==============================================================================
@@ -355,13 +188,13 @@ pub export fn gossamer_groove_manifest(target_id: u32) callconv(.c) [*:0]const u
 pub export fn gossamer_groove_find_capability(cap_name: [*:0]const u8) callconv(.c) u32 {
     // Determine string length.
     var len: usize = 0;
-    while (cap_name[len] != 0 and len < MAX_CAP_NAME) : (len += 1) {}
+    while (len < Discovery.max_name and cap_name[len] != 0) : (len += 1) {}
     if (len == 0) return 0xFFFFFFFF;
 
     const name = cap_name[0..len];
     for (0..TARGET_COUNT) |i| {
         if (grooves[i].status == .connected or grooves[i].status == .active) {
-            if (hasCapability(i, name)) {
+            if (grooves[i].discovery.has(name)) {
                 return @intCast(i);
             }
         }
@@ -496,7 +329,7 @@ pub export fn gossamer_groove_summary() callconv(.c) [*:0]const u8 {
             targets[i].name,
             status_val,
             targets[i].port,
-            grooves[i].cap_count,
+            grooves[i].discovery.count,
         }) catch break;
         pos += entry.len;
     }
@@ -1003,6 +836,22 @@ test "computeHmac returns non-null when key is set" {
 
 test "groove target count is 10" {
     try std.testing.expectEqual(@as(usize, 10), TARGET_COUNT);
+}
+
+test "invalid mode on rediscovery withdraws the previous manifest and capabilities" {
+    const idx = 0;
+    const saved = grooves[idx];
+    defer grooves[idx] = saved;
+    registerManifest(idx,
+        \\{"groove_version":"1","service_id":"burble","capabilities":{"voice":{"type":"voice"}}}
+    );
+    try std.testing.expectEqual(@as(u32, idx), gossamer_groove_find_capability("voice"));
+    registerManifest(idx,
+        \\{"groove_version":"1","service_id":"burble","capabilities":{"voice":{"type":"voice"}},"mode":"hard"}
+    );
+    try std.testing.expectEqual(Status.not_found, grooves[idx].status);
+    try std.testing.expectEqualStrings("", std.mem.span(gossamer_groove_manifest(idx)));
+    try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), gossamer_groove_find_capability("voice"));
 }
 
 test "wire connect requires a valid opaque handle and exact lease echo" {
