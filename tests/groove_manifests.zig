@@ -2,6 +2,13 @@
 const std = @import("std");
 const Discovery = @import("discovery");
 
+test "generated passive CLI manifest advertises its custom capability" {
+    const manifest = try Discovery.parse(std.testing.allocator, @embedFile("passive_manifest"));
+    try std.testing.expectEqual(Discovery.Mode.passive, manifest.mode);
+    try std.testing.expectEqual(@as(usize, 1), manifest.count);
+    try std.testing.expect(manifest.has("custom"));
+}
+
 test "published Gossamer manifest discovers the panel runtime" {
     const manifest = try Discovery.parse(std.testing.allocator, @embedFile("gossamer_manifest"));
     try std.testing.expectEqual(Discovery.Mode.active, manifest.mode);

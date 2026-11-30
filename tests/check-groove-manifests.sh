@@ -4,8 +4,9 @@ set -euo pipefail
 burble=$(realpath "${1:?Pass a Burble checkout}")
 cd "$(dirname "$0")/.."
 manifest=.well-known/groove/manifest.json
+passive=tests/fixtures/groove/passive-manifest.json
 
-"${PYTHON:-python3}" - "$manifest" "$burble/$manifest" <<'PY'
+"${PYTHON:-python3}" - "$manifest" "$burble/$manifest" "$passive" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -15,8 +16,8 @@ from jsonschema import Draft202012Validator
 schema = json.loads(Path("schema/groove-manifest.schema.json").read_text())
 Draft202012Validator.check_schema(schema)
 validator = Draft202012Validator(schema)
-gossamer, burble = [json.loads(Path(path).read_bytes()) for path in sys.argv[1:]]
-for manifest in (gossamer, burble):
+gossamer, burble, passive = [json.loads(Path(path).read_bytes()) for path in sys.argv[1:]]
+for manifest in (gossamer, burble, passive):
     validator.validate(manifest)
 for mode in ("active", "passive"):
     validator.validate({**gossamer, "mode": mode})
@@ -35,10 +36,14 @@ reject({**gossamer, "groove_version": "2"}, "const")
 reject({**gossamer, "capabilities": []}, "type")
 reject({**gossamer, "capabilities": {"voice": {}}}, "required")
 reject({k: v for k, v in gossamer.items() if k != "service_id"}, "required")
-print("Both published manifests, all mode cases, and schema rejection controls passed.")
+reject({**passive, "health": None}, "type")
+reject({**passive, "invoke_patterns": {}}, "additionalProperties")
+cap = passive["capabilities"]["primary"]
+reject({**passive, "capabilities": {"primary": {**cap, "protocol": "unknown"}}}, "enum")
+print("Gossamer, Burble, generated passive CLI and schema rejection controls passed.")
 PY
 
-zig test --dep discovery --dep gossamer_manifest --dep burble_manifest \
+zig test --dep discovery --dep gossamer_manifest --dep burble_manifest --dep passive_manifest \
     -Mroot=tests/groove_manifests.zig \
     -Mdiscovery=src/interface/ffi/src/discovery_manifest.zig \
-    "-Mgossamer_manifest=$manifest" "-Mburble_manifest=$burble/$manifest"
+    "-Mgossamer_manifest=$manifest" "-Mburble_manifest=$burble/$manifest" "-Mpassive_manifest=$passive"

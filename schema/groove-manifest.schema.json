@@ -54,8 +54,7 @@
     },
     "health": {
       "type": "string",
-      "description": "Health check endpoint path.",
-      "default": "/health"
+      "description": "HTTP health check endpoint path. Omit when there is no HTTP health endpoint."
     },
     "applicability": {
       "type": "array",
@@ -67,6 +66,8 @@
       "default": ["individual", "team"]
     }
   },
+  "if": { "properties": { "mode": { "const": "active" } } },
+  "then": { "properties": { "health": { "default": "/health" } } },
   "$defs": {
     "Capability": {
       "type": "object",
@@ -94,7 +95,7 @@
         "protocol": {
           "type": "string",
           "description": "Wire protocol.",
-          "enum": ["webrtc", "websocket", "http", "grpc", "nntps", "custom"]
+          "enum": ["webrtc", "websocket", "http", "grpc", "nntps", "cli", "custom"]
         },
         "endpoint": {
           "type": "string",
