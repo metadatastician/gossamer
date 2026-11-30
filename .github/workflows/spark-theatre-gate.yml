@@ -2,7 +2,7 @@
 # This workflow is managed by gh actions-lock.
 # This workflow is managed by gh actions-lock.
 # Estate SPARK Theatre Gate — thin caller of the reusable workflow in
-# hyperpolymath/standards (#135 / #141). Pinned by commit SHA per the
+# metadatastician/standards (#135 / #141). Pinned by commit SHA per the
 # estate action-pinning policy. Regenerate the pin only when the reusable
 # workflow is intentionally bumped.
 name: SPARK Theatre Gate
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   spark-theatre-gate:
-    uses: hyperpolymath/standards/.github/workflows/spark-theatre-gate.yml@01c9b0c9f2646ebea0b30a9588462642ac94aee9
+    uses: metadatastician/standards/.github/workflows/spark-theatre-gate.yml@01c9b0c9f2646ebea0b30a9588462642ac94aee9
     with:
       paths: "."
       enforce_zero_contract: false

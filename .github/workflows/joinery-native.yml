@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: metadatastician/groove
-          ref: 7b38d8a88179d0498c3d741d522a46fa7f365bff
+          ref: 1e89d087f2f437f75f15e619b6c6773363572d8a
           path: groove
           sparse-checkout: examples/passive-manifest.json
           sparse-checkout-cone-mode: false
