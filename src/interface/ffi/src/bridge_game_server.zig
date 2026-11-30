@@ -900,8 +900,8 @@ fn extractXmlAttribute(allocator: std.mem.Allocator, xml: []const u8, key: []con
     return xml[value_start..i];
 }
 
-/// Convert a i64 (Ephapax FFI convention) to a slice by treating it as a C string pointer.
-fn ptrToSlice(val: i64) ?[]const u8 {
+/// Convert an Ephapax FFI pointer to a slice that retains the C string terminator.
+fn ptrToSlice(val: i64) ?[:0]const u8 {
     if (val == 0) return null;
     const ptr: [*:0]const u8 = @ptrFromInt(@as(usize, @intCast(val)));
     return std.mem.span(ptr);
@@ -931,7 +931,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
         0,
     );
     const xml_cmd = ptrToSlice(xml_cmd_ptr).?;
-    defer std.heap.c_allocator.free(xml_cmd[0 .. xml_cmd.len + 1]);
+    defer std.heap.c_allocator.free(xml_cmd);
     try std.testing.expectEqualStrings(
         "sed -i 's/ServerName=\"[^\"]*\"/ServerName=\"My Submarine Server \\/ EU\"/' /opt/barotrauma-game/serversettings.xml",
         xml_cmd,
@@ -946,7 +946,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
         0,
     );
     const empty_cmd = ptrToSlice(empty_cmd_ptr).?;
-    defer std.heap.c_allocator.free(empty_cmd[0 .. empty_cmd.len + 1]);
+    defer std.heap.c_allocator.free(empty_cmd);
     try std.testing.expectEqualStrings(
         "sed -i 's/password=\"[^\"]*\"/password=\"\"/' /opt/barotrauma-game/serversettings.xml",
         empty_cmd,
@@ -961,7 +961,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
         0,
     );
     const bad_cmd = ptrToSlice(bad_cmd_ptr).?;
-    defer std.heap.c_allocator.free(bad_cmd[0 .. bad_cmd.len + 1]);
+    defer std.heap.c_allocator.free(bad_cmd);
     try std.testing.expectEqualStrings("error: invalid sed parameters", bad_cmd);
 }
 
@@ -969,7 +969,7 @@ test "overlayBarotraumaSchema enriches caller pairs_json without SSH" {
     const pairs = "[{\"key\":\"ServerName\",\"value\":\"Deep Europa\"},{\"key\":\"MaxPlayers\",\"value\":\"12\"}]";
     const out_ptr = bridge_overlay_schema(cstrToI64("barotrauma"), cstrToI64(pairs), 0, 0, 0, 0);
     const out_str = ptrToSlice(out_ptr).?;
-    defer std.heap.c_allocator.free(out_str[0 .. out_str.len + 1]);
+    defer std.heap.c_allocator.free(out_str);
 
     try std.testing.expect(std.mem.indexOf(u8, out_str, "\"key\":\"ServerName\",\"label\":\"Server Name\",\"type\":\"string\",\"group\":\"Server\",\"value\":\"Deep Europa\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out_str, "\"key\":\"MaxPlayers\",\"label\":\"Max Players\",\"type\":\"int\",\"group\":\"Server\",\"value\":\"12\",\"min\":1,\"max\":16") != null);
@@ -979,7 +979,7 @@ test "autoInferSchema infers bool, int, float, and string types" {
     const pairs = "[{\"key\":\"pvp\",\"value\":\"True\"},{\"key\":\"max_players\",\"value\":\"16\"},{\"key\":\"ratio\",\"value\":\"0.75\"},{\"key\":\"cluster_name\",\"value\":\"World 1\"}]";
     const out_ptr = bridge_overlay_schema(cstrToI64("dst"), cstrToI64(pairs), 0, 0, 0, 0);
     const out_str = ptrToSlice(out_ptr).?;
-    defer std.heap.c_allocator.free(out_str[0 .. out_str.len + 1]);
+    defer std.heap.c_allocator.free(out_str);
 
     try std.testing.expect(std.mem.indexOf(u8, out_str, "{\"key\":\"pvp\",\"value\":\"True\",\"type\":\"bool\"}") != null);
     try std.testing.expect(std.mem.indexOf(u8, out_str, "{\"key\":\"max_players\",\"value\":\"16\",\"type\":\"int\"}") != null);
@@ -990,12 +990,12 @@ test "autoInferSchema infers bool, int, float, and string types" {
 test "pssh_exec and bridge_apply_config_update reject error commands and invalid hosts without spawning" {
     const err_out_ptr = pssh_exec(cstrToI64("localhost"), cstrToI64("error: invalid sed parameters"), 0, 0, 0, 0);
     const err_out = ptrToSlice(err_out_ptr).?;
-    defer std.heap.c_allocator.free(err_out[0 .. err_out.len + 1]);
+    defer std.heap.c_allocator.free(err_out);
     try std.testing.expectEqualStrings("error: invalid sed parameters", err_out);
 
     const bad_host_ptr = pssh_exec(cstrToI64("-oProxyCommand=evil"), cstrToI64("cat /opt/barotrauma-game/serversettings.xml"), 0, 0, 0, 0);
     const bad_host = ptrToSlice(bad_host_ptr).?;
-    defer std.heap.c_allocator.free(bad_host[0 .. bad_host.len + 1]);
+    defer std.heap.c_allocator.free(bad_host);
     try std.testing.expectEqualStrings("error: invalid host", bad_host);
 
     const update_err_ptr = bridge_apply_config_update(
@@ -1007,7 +1007,7 @@ test "pssh_exec and bridge_apply_config_update reject error commands and invalid
         0,
     );
     const update_err = ptrToSlice(update_err_ptr).?;
-    defer std.heap.c_allocator.free(update_err[0 .. update_err.len + 1]);
+    defer std.heap.c_allocator.free(update_err);
     try std.testing.expect(std.mem.indexOf(u8, update_err, "\"status\":\"error\"") != null);
 }
 

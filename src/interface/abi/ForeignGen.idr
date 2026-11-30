@@ -124,6 +124,10 @@ export
 prim__gossamer_cap_set_max : Bits32 -> PrimIO Bits32
 
 export
+%foreign "C:gossamer_channel_authorize_opsm, libgossamer"
+prim__gossamer_channel_authorize_opsm : Bits64 -> Bits64 -> PrimIO Bits32
+
+export
 %foreign "C:gossamer_channel_bind, libgossamer"
 prim__gossamer_channel_bind : Bits64 -> String -> Bits64 -> Bits64 -> PrimIO Bits32
 
@@ -146,10 +150,6 @@ prim__gossamer_channel_open : Bits64 -> PrimIO Bits64
 export
 %foreign "C:gossamer_channel_register_defaults, libgossamer"
 prim__gossamer_channel_register_defaults : Bits64 -> Bits64 -> PrimIO ()
-
-export
-%foreign "C:gossamer_channel_authorize_opsm, libgossamer"
-prim__gossamer_channel_authorize_opsm : Bits64 -> Bits64 -> PrimIO Bits32
 
 export
 %foreign "C:gossamer_clipboard_read, libgossamer"
