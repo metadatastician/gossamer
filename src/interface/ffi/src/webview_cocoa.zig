@@ -554,10 +554,11 @@ fn onIPCMessage(
         sendIPCError(handle, id, "No handler bound for command");
         return;
     };
-    if (!@import("plugin.zig").isPluginLoaded(entry.plugin_id)) {
-        sendIPCError(handle, id, "Plugin unloaded — handler no longer available");
+    if (!entry.beginCall()) {
+        sendIPCError(handle, id, entry.unavailableMessage());
         return;
     }
+    defer entry.endCall();
     // Cocoa does not yet have the GTK asynchronous completion dispatcher.
     // Refuse that mode explicitly rather than execute blocking work on the UI.
     if (entry.run_async) {
@@ -568,8 +569,6 @@ fn onIPCMessage(
     const payload_z = allocator.dupeZ(u8, payload) catch return;
     defer allocator.free(payload_z);
 
-    if (!entry.beginCall()) return;
-    defer entry.endCall();
     const response_ptr = entry.callback(payload_z, entry.user_data);
     if (@intFromPtr(response_ptr) == 0) {
         sendIPCError(handle, id, "Sync callback returned null");

@@ -929,3 +929,61 @@ test "display: structured IPC payload round-trips to the handler intact" {
     try testing.expect(std.mem.indexOf(u8, got, "\"from\"") != null);
     try testing.expect(std.mem.indexOf(u8, got, "\"page\"") != null);
 }
+
+test "display: registered plugin rejects new calls and stays loaded through its last callback" {
+    if (@import("builtin").os.tag != .linux or @import("builtin").abi == .android or @import("builtin").abi == .androideabi) return error.SkipZigTest;
+    if (!displayAvailable()) return error.SkipZigTest;
+
+    const Probe = struct {
+        const c = @cImport({
+            @cDefine("_GNU_SOURCE", "1");
+            @cInclude("dlfcn.h");
+        });
+        const path = @import("plugin_fixture").path ++ "";
+        var id: u32 = 0;
+        var binding: gossamer.BindingEntry = undefined;
+        var refused: bool = false;
+
+        fn resident() bool {
+            const lib = c.dlopen(path, c.RTLD_NOW | c.RTLD_NOLOAD) orelse return false;
+            _ = c.dlclose(lib); // The probe must never keep the fixture loaded.
+            return true;
+        }
+
+        fn unloadDuringCallback() callconv(.c) void {
+            gossamer.plugin.gossamer_plugin_unload(id);
+            gossamer.plugin.gossamer_plugin_unload(id);
+            // Fail here before returning to fixture code if it was closed too soon.
+            if (!resident()) @panic("plugin closed during its callback");
+            refused = !binding.beginCall();
+            if (!refused) binding.endCall();
+        }
+    };
+    const handle = gossamer_create("Plugin unload", 200, 200, 1, 1, 0) orelse return error.WindowCreationFailed;
+    defer gossamer_destroy(handleToU64(handle));
+
+    Probe.id = gossamer.plugin.gossamer_plugin_load(handleToU64(handle), Probe.path);
+    try testing.expect(Probe.id != 0);
+    defer gossamer.plugin.gossamer_plugin_unload(Probe.id);
+    const sync_binding = handle.bindings.get("fixture.sync") orelse return error.MissingSyncBinding;
+    Probe.binding = handle.bindings.get("fixture.async") orelse return error.MissingAsyncBinding;
+    try testing.expectEqual(Probe.id, sync_binding.plugin_id);
+    try testing.expectEqual(Probe.id, Probe.binding.plugin_id);
+    try testing.expect(Probe.binding.run_async);
+
+    const hook: *?*const fn () callconv(.c) void = @ptrCast(@alignCast(Probe.binding.user_data.?));
+    hook.* = Probe.unloadDuringCallback;
+    try testing.expect(Probe.binding.beginCall());
+    {
+        defer Probe.binding.endCall();
+        const reply = Probe.binding.callback("{}", Probe.binding.user_data);
+        try testing.expectEqualStrings("fixture reply", std.mem.span(reply));
+        try testing.expect(Probe.refused);
+        try testing.expect(!handle.bindings.contains("late.sync"));
+        try testing.expect(!handle.bindings.contains("late.async"));
+        try testing.expect(!gossamer.plugin.isPluginLoaded(Probe.id));
+        try testing.expect(Probe.resident());
+    }
+    try testing.expect(!Probe.resident());
+    try testing.expect(!sync_binding.beginCall());
+}

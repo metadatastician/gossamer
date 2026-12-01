@@ -112,6 +112,7 @@ pub const PluginEntry = struct {
 
     /// Platform dynamic library handle
     dl_handle: ?std.DynLib = null,
+    channel: u64 = 0,
 };
 
 /// Fixed-size plugin registry. Slot 0 is unused (plugin IDs are 1-based).
@@ -119,6 +120,20 @@ var plugin_registry: [MAX_PLUGINS]PluginEntry = [_]PluginEntry{.{}} ** MAX_PLUGI
 
 /// Monotonically increasing plugin ID counter.
 var next_plugin_id: u32 = 1;
+var registry_mutex: std.Thread.Mutex = .{};
+
+fn reserveSlot() ?*PluginEntry {
+    registry_mutex.lock();
+    defer registry_mutex.unlock();
+    for (&plugin_registry) |*entry| {
+        if (entry.id != 0) continue;
+        entry.id = next_plugin_id;
+        next_plugin_id +%= 1;
+        if (next_plugin_id == 0) next_plugin_id = 1;
+        return entry;
+    }
+    return null;
+}
 
 //==============================================================================
 // Singleton Vtable Instance
@@ -155,11 +170,29 @@ fn vtable_emit_binary(handle_ptr: u64, event_name: [*:0]const u8, data: [*]const
     return @intFromEnum(gossamer_emit_binary(handle_ptr, event_name, data, data_len));
 }
 
+// Look up the plugin-owned channel while the registry still owns a reference.
+// A late vtable registration must never resolve a retired raw channel pointer.
+fn admitRegistration(channel_ptr: u64) ?*main.ChannelHandle {
+    registry_mutex.lock();
+    defer registry_mutex.unlock();
+    for (plugin_registry) |entry| {
+        if (!entry.loaded or entry.channel != channel_ptr) continue;
+        const channel = main.channelFromU64(channel_ptr).?;
+        if (channel.beginCall()) return channel;
+    }
+    main.setError("Plugin channel is closed");
+    return null;
+}
+
 fn vtable_channel_bind(channel_ptr: u64, name: [*:0]const u8, callback: ?*const fn ([*:0]const u8, ?*anyopaque) callconv(.c) [*:0]const u8, user_data: ?*anyopaque) callconv(.c) c_int {
+    const channel = admitRegistration(channel_ptr) orelse return @intFromEnum(Result.@"error");
+    defer channel.endCall();
     return @intFromEnum(gossamer_channel_bind(channel_ptr, name, callback, user_data));
 }
 
 fn vtable_channel_bind_async(channel_ptr: u64, name: [*:0]const u8, callback: ?*const fn ([*:0]const u8, ?*anyopaque) callconv(.c) [*:0]const u8, user_data: ?*anyopaque) callconv(.c) c_int {
+    const channel = admitRegistration(channel_ptr) orelse return @intFromEnum(Result.@"error");
+    defer channel.endCall();
     return @intFromEnum(gossamer_channel_bind_async(channel_ptr, name, callback, user_data));
 }
 
@@ -214,18 +247,16 @@ pub export fn gossamer_plugin_load(handle_ptr: u64, path: [*:0]const u8) u32 {
         return 0;
     }
 
-    // Find an empty slot
-    var slot: ?*PluginEntry = null;
-    for (&plugin_registry) |*entry| {
-        if (entry.id == 0) {
-            slot = entry;
-            break;
-        }
-    }
-
-    const target_slot = slot orelse {
+    const target_slot = reserveSlot() orelse {
         main.setError("Plugin registry full (max 64 plugins)");
         return 0;
+    };
+    const plugin_id = target_slot.id;
+    var published = false;
+    defer if (!published) {
+        registry_mutex.lock();
+        target_slot.* = .{};
+        registry_mutex.unlock();
     };
 
     // Open the shared library
@@ -240,11 +271,6 @@ pub export fn gossamer_plugin_load(handle_ptr: u64, path: [*:0]const u8) u32 {
         main.setError("Plugin missing required symbol: gossamer_plugin_init");
         return 0;
     };
-
-    // Assign plugin ID
-    const plugin_id = next_plugin_id;
-    next_plugin_id +%= 1;
-    if (next_plugin_id == 0) next_plugin_id = 1; // Skip 0 on wraparound
 
     // Allocate and store path
     const allocator = std.heap.c_allocator;
@@ -263,13 +289,19 @@ pub export fn gossamer_plugin_load(handle_ptr: u64, path: [*:0]const u8) u32 {
         return 0;
     }
 
-    // Register the plugin
-    target_slot.* = .{
-        .id = plugin_id,
-        .loaded = true,
-        .path = duped_path,
-        .dl_handle = dl,
-    };
+    const channel = main.channelFromU64(channel_ptr).?;
+    channel.plugin_id = plugin_id;
+    // Init executes library code too. Hold an admission before exposing the ID.
+    _ = channel.beginCall();
+    defer channel.endCall();
+
+    registry_mutex.lock();
+    target_slot.path = duped_path;
+    target_slot.dl_handle = dl;
+    target_slot.channel = channel_ptr;
+    target_slot.loaded = true;
+    published = true;
+    registry_mutex.unlock();
 
     // Call the plugin's init function
     init_fn(handle_ptr, channel_ptr, &vtable_instance);
@@ -278,37 +310,36 @@ pub export fn gossamer_plugin_load(handle_ptr: u64, path: [*:0]const u8) u32 {
     return plugin_id;
 }
 
-/// Unload a previously loaded plugin.
-///
-/// Removes all IPC bindings registered by this plugin (identified by
-/// plugin_id on each BindingEntry), then closes the shared library.
-/// Safe to call with an invalid or already-unloaded plugin_id (no-op).
-///
-/// Matches: Gossamer.ABI.Foreign.prim__pluginUnload
+/// Reject new dispatch and close the library after its final admitted call.
 pub export fn gossamer_plugin_unload(plugin_id: u32) void {
     main.clearError();
-
     if (plugin_id == 0) return;
 
+    registry_mutex.lock();
     for (&plugin_registry) |*entry| {
-        if (entry.id == plugin_id and entry.loaded) {
-            // Close the dynamic library
-            if (entry.dl_handle) |*dl| {
-                dl.close();
-            }
+        if (entry.id != plugin_id or !entry.loaded) continue;
+        entry.loaded = false;
+        const channel = entry.channel;
+        registry_mutex.unlock();
 
-            // Free path allocation
-            if (entry.path) |p| {
-                std.heap.c_allocator.free(p);
-            }
-
-            // Clear the slot
-            entry.* = .{};
-            return;
-        }
+        // Cleanup may run inline or on the last worker. Never hold the registry
+        // lock across it or across a library destructor.
+        main.gossamer_channel_close_with_cleanup(channel, closeDrainedPlugin, entry);
+        return;
     }
+    registry_mutex.unlock();
+}
 
-    // plugin_id not found — silent no-op (idempotent)
+fn closeDrainedPlugin(data: ?*anyopaque) callconv(.c) void {
+    const entry: *PluginEntry = @ptrCast(@alignCast(data.?));
+    registry_mutex.lock();
+    var library = entry.dl_handle.?;
+    const path = entry.path.?;
+    entry.* = .{};
+    registry_mutex.unlock();
+
+    library.close();
+    std.heap.c_allocator.free(path);
 }
 
 /// List all plugins as a JSON array.
@@ -331,9 +362,11 @@ pub export fn gossamer_plugin_list() [*:0]const u8 {
 
     writer.writeByte('[') catch return "[]";
 
+    registry_mutex.lock();
+    defer registry_mutex.unlock();
     var first = true;
     for (plugin_registry) |entry| {
-        if (entry.id == 0) continue;
+        if (!entry.loaded) continue;
 
         if (!first) {
             writer.writeByte(',') catch break;
@@ -366,6 +399,8 @@ pub export fn gossamer_plugin_list() [*:0]const u8 {
 /// callbacks registered by plugins.
 pub fn isPluginLoaded(plugin_id: u32) bool {
     if (plugin_id == 0) return true; // 0 = not a plugin binding, always "alive"
+    registry_mutex.lock();
+    defer registry_mutex.unlock();
     for (plugin_registry) |entry| {
         if (entry.id == plugin_id and entry.loaded) return true;
     }
