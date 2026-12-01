@@ -114,7 +114,7 @@ wiki-sync mode="push":
         echo "   Visit the repo Wiki tab, save any page once to create it, then re-run." >&2
         exit 1
     fi
-    # Publish every Markdown page (the .a2ml manifest stays in-repo only).
+    # Publish every Markdown page from the wiki source directory.
     cp "${SRC}"/*.md "${WORK}/"
     cd "${WORK}"
     git add -A

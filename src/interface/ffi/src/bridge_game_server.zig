@@ -830,6 +830,7 @@ fn autoInferSchema(allocator: std.mem.Allocator, pairs_json: []const u8) i64 {
     while (std.mem.indexOfPos(u8, pairs_json, pos, "{\"key\":\"")) |obj_start| {
         const key_start = obj_start + "{\"key\":\"".len;
         const key_end = std.mem.indexOfScalarPos(u8, pairs_json, key_start, '"') orelse break;
+        const key = pairs_json[key_start..key_end];
 
         const obj_end = std.mem.indexOfScalarPos(u8, pairs_json, key_end, '}') orelse break;
         const obj_slice = pairs_json[obj_start .. obj_end + 1];
@@ -916,8 +917,8 @@ fn extractXmlAttribute(allocator: std.mem.Allocator, xml: []const u8, key: []con
     return xml[value_start..i];
 }
 
-/// Convert a i64 (Ephapax FFI convention) to a slice by treating it as a C string pointer.
-fn ptrToSlice(val: i64) ?[]const u8 {
+/// Convert an Ephapax FFI pointer to a slice that retains the C string terminator.
+fn ptrToSlice(val: i64) ?[:0]const u8 {
     if (val == 0) return null;
     const ptr: [*:0]const u8 = @ptrFromInt(@as(usize, @intCast(val)));
     return std.mem.span(ptr);
