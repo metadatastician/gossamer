@@ -109,7 +109,7 @@ fn resolveOpsmToken(user_data: ?*anyopaque) u64 {
     return @as(u64, addr);
 }
 
-fn clearOpsmSlotForChannel(channel: u64) void {
+pub fn clearOpsmSlotForChannel(channel: u64) void {
     opsm_auth_mutex.lock();
     defer opsm_auth_mutex.unlock();
     for (&opsm_slots) |*slot| {
@@ -817,7 +817,11 @@ pub export fn gossamer_channel_authorize_opsm(channel: u64, shell_token: u64) ca
     }
 
     const sp = slot_ptr orelse return -99;
-    return gossamer_channel_bind_async(channel, "opsm_runtime", &shellExecHandler, @ptrCast(sp));
+    const rc = gossamer_channel_bind_async(channel, "opsm_runtime", &shellExecHandler, @ptrCast(sp));
+    if (rc != 0) {
+        clearOpsmSlotForChannel(channel);
+    }
+    return rc;
 }
 
 //==============================================================================
@@ -827,23 +831,23 @@ pub export fn gossamer_channel_authorize_opsm(channel: u64, shell_token: u64) ca
 test "gossamer_channel_authorize_opsm rejects invalid channel and non-Shell tokens" {
     try std.testing.expectEqual(@as(c_int, -1), gossamer_channel_authorize_opsm(0, 123));
     try std.testing.expectEqual(@as(c_int, -7), gossamer_channel_authorize_opsm(1, 0));
-    try std.testing.expectEqual(@as(c_int, -7), gossamer_channel_authorize_opsm(1, 0xDEAD_BEEF_CAFE_0001));
+    try std.testing.expectEqual(@as(c_int, -7), gossamer_channel_authorize_opsm(1, 999_999));
 }
 
-test "resolveOpsmToken preserves full 64-bit odd token in slot and clears on register_defaults" {
-    const channel: u64 = 0x1234_5678;
-    const odd_64bit_token: u64 = 0xFEDC_BA98_7654_3211;
+test "resolveOpsmToken preserves full 64-bit odd capability id in slot and clears on register_defaults" {
+    const channel: u64 = 42;
+    const synthetic_odd_cap_id: u64 = (@as(u64, 1) << 40) | 1;
     {
         opsm_auth_mutex.lock();
         defer opsm_auth_mutex.unlock();
         opsm_slots[0] = .{
             .active = true,
             .channel = channel,
-            .shell_token = odd_64bit_token,
+            .shell_token = synthetic_odd_cap_id,
         };
     }
     const slot_ud: ?*anyopaque = @ptrCast(&opsm_slots[0]);
-    try std.testing.expectEqual(odd_64bit_token, resolveOpsmToken(slot_ud));
+    try std.testing.expectEqual(synthetic_odd_cap_id, resolveOpsmToken(slot_ud));
 
     clearOpsmSlotForChannel(channel);
     try std.testing.expectEqual(@as(u64, 0), resolveOpsmToken(slot_ud));

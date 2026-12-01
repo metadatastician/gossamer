@@ -27,6 +27,12 @@
       "description": "Semantic version of the service.",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
     },
+    "mode": {
+      "type": "string",
+      "enum": ["active", "passive"],
+      "default": "active",
+      "description": "Groove v1 discovery mode. Active services expose an HTTP server. Passive services are CLIs or libraries."
+    },
     "capabilities": {
       "type": "object",
       "description": "Map of capability names to their configuration. Names MUST match Groove.idr CapabilityType wire names (capabilityName function).",
@@ -48,8 +54,7 @@
     },
     "health": {
       "type": "string",
-      "description": "Health check endpoint path.",
-      "default": "/health"
+      "description": "HTTP health check endpoint path. Omit when there is no HTTP health endpoint."
     },
     "applicability": {
       "type": "array",
@@ -61,6 +66,8 @@
       "default": ["individual", "team"]
     }
   },
+  "if": { "properties": { "mode": { "const": "active" } } },
+  "then": { "properties": { "health": { "default": "/health" } } },
   "$defs": {
     "Capability": {
       "type": "object",
@@ -88,7 +95,7 @@
         "protocol": {
           "type": "string",
           "description": "Wire protocol.",
-          "enum": ["webrtc", "websocket", "http", "grpc", "nntps", "custom"]
+          "enum": ["webrtc", "websocket", "http", "grpc", "nntps", "cli", "custom"]
         },
         "endpoint": {
           "type": "string",

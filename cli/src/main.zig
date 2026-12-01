@@ -144,8 +144,87 @@ fn parseConfig(json_str: []const u8) Config {
     // Parse security.csp — the field is "csp":"..." inside the "security" block.
     // extractStringField finds the first match, which works since "csp" only appears in security.
     config.csp = extractStringField(json_str, "csp");
-    config.allow_shell = std.mem.indexOf(u8, json_str, "\"shell\"") != null;
+    config.allow_shell = extractCapabilitiesHasShell(json_str);
     return config;
+}
+
+fn extractObjectSlice(json: []const u8, quoted_key: []const u8) ?[]const u8 {
+    var search_pos: usize = 0;
+    while (std.mem.indexOfPos(u8, json, search_pos, quoted_key)) |key_pos| {
+        var i = key_pos + quoted_key.len;
+        while (i < json.len and (json[i] == ' ' or json[i] == '\t' or json[i] == '\n' or json[i] == '\r')) : (i += 1) {}
+        if (i >= json.len or json[i] != ':') {
+            search_pos = key_pos + quoted_key.len;
+            continue;
+        }
+        i += 1;
+        while (i < json.len and (json[i] == ' ' or json[i] == '\t' or json[i] == '\n' or json[i] == '\r')) : (i += 1) {}
+        if (i >= json.len or json[i] != '{') return null;
+
+        const obj_start = i;
+        var depth: usize = 0;
+        var in_str = false;
+        while (i < json.len) : (i += 1) {
+            const ch = json[i];
+            if (in_str) {
+                if (ch == '\\') {
+                    i += 1;
+                } else if (ch == '"') {
+                    in_str = false;
+                }
+            } else {
+                if (ch == '"') {
+                    in_str = true;
+                } else if (ch == '{') {
+                    depth += 1;
+                } else if (ch == '}') {
+                    depth -= 1;
+                    if (depth == 0) {
+                        return json[obj_start .. i + 1];
+                    }
+                }
+            }
+        }
+        return null;
+    }
+    return null;
+}
+
+fn extractCapabilitiesHasShell(json: []const u8) bool {
+    const scope = extractObjectSlice(json, "\"security\"") orelse return false;
+    const key = "\"capabilities\"";
+    const key_pos = std.mem.indexOf(u8, scope, key) orelse return false;
+    const after_key = scope[key_pos + key.len ..];
+
+    var i: usize = 0;
+    while (i < after_key.len and (after_key[i] == ' ' or after_key[i] == '\t' or after_key[i] == '\n' or after_key[i] == '\r')) : (i += 1) {}
+    if (i >= after_key.len or after_key[i] != ':') return false;
+    i += 1;
+    while (i < after_key.len and (after_key[i] == ' ' or after_key[i] == '\t' or after_key[i] == '\n' or after_key[i] == '\r')) : (i += 1) {}
+    if (i >= after_key.len or after_key[i] != '[') return false;
+    i += 1;
+
+    while (i < after_key.len) {
+        while (i < after_key.len and (after_key[i] == ' ' or after_key[i] == '\t' or after_key[i] == '\n' or after_key[i] == '\r' or after_key[i] == ',')) : (i += 1) {}
+        if (i >= after_key.len) return false;
+        if (after_key[i] == ']') return false;
+        if (after_key[i] != '"') return false;
+
+        i += 1;
+        const value_start = i;
+        while (i < after_key.len) : (i += 1) {
+            if (after_key[i] == '"' and (i == value_start or after_key[i - 1] != '\\')) {
+                const value = after_key[value_start..i];
+                if (std.mem.eql(u8, value, "shell")) return true;
+                i += 1;
+                break;
+            }
+        }
+
+        if (i >= after_key.len) return false;
+    }
+
+    return false;
 }
 
 fn extractStringField(json: []const u8, key: []const u8) ?[]const u8 {

@@ -206,7 +206,7 @@ fn execRemoteCommandSlice(allocator: std.mem.Allocator, raw_hosts: []const u8, c
         }
         pssh_argv.appendSlice(allocator, &[_][]const u8{
             "-t",
-            "5",
+            "60",
             "-i",
             "-O",
             "BatchMode=yes",
@@ -848,13 +848,17 @@ fn autoInferSchema(allocator: std.mem.Allocator, pairs_json: []const u8) i64 {
         if (!first) result.appendSlice(allocator, ",") catch return 0;
         first = false;
 
-        const entry = std.fmt.allocPrint(
-            allocator,
-            "{{\"key\":\"{s}\",\"value\":\"{s}\",\"type\":\"{s}\"}}",
-            .{ key, value, inferred },
-        ) catch return 0;
-        defer allocator.free(entry);
-        result.appendSlice(allocator, entry) catch return 0;
+        if (hasJsonProperty(obj_slice, "\"type\"")) {
+            result.appendSlice(allocator, obj_slice) catch return 0;
+        } else {
+            const entry = std.fmt.allocPrint(
+                allocator,
+                "{s},\"type\":\"{s}\"}}",
+                .{ obj_slice[0 .. obj_slice.len - 1], inferred },
+            ) catch return 0;
+            defer allocator.free(entry);
+            result.appendSlice(allocator, entry) catch return 0;
+        }
     }
 
     result.appendSlice(allocator, "]") catch return 0;
@@ -866,6 +870,19 @@ fn autoInferSchema(allocator: std.mem.Allocator, pairs_json: []const u8) i64 {
 //==============================================================================
 // Helpers
 //==============================================================================
+
+/// Return true when `obj_slice` contains `quoted_key` followed by optional
+/// JSON whitespace and `:` (e.g. `"type":"int"` or `"type" : "enum"`).
+fn hasJsonProperty(obj_slice: []const u8, quoted_key: []const u8) bool {
+    var search_pos: usize = 0;
+    while (std.mem.indexOfPos(u8, obj_slice, search_pos, quoted_key)) |idx| {
+        var after = idx + quoted_key.len;
+        while (after < obj_slice.len and (obj_slice[after] == ' ' or obj_slice[after] == '\t' or obj_slice[after] == '\r' or obj_slice[after] == '\n')) : (after += 1) {}
+        if (after < obj_slice.len and obj_slice[after] == ':') return true;
+        search_pos = idx + quoted_key.len;
+    }
+    return false;
+}
 
 /// Extract the `"value"` for a matching `"key"` entry from `pairs_json`
 /// (`[{"key":"...","value":"..."},...]`).
@@ -921,6 +938,12 @@ fn cstrToI64(s: [*:0]const u8) i64 {
     return @intCast(@intFromPtr(s));
 }
 
+fn freeBridgeStr(val: i64, len: usize) void {
+    if (val == 0) return;
+    const raw: [*]u8 = @ptrFromInt(@as(usize, @intCast(val)));
+    std.heap.c_allocator.free(raw[0 .. len + 1]);
+}
+
 test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
     const xml_cmd_ptr = bridge_build_sed(
         cstrToI64("xml"),
@@ -931,7 +954,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
         0,
     );
     const xml_cmd = ptrToSlice(xml_cmd_ptr).?;
-    defer std.heap.c_allocator.free(xml_cmd);
+    defer freeBridgeStr(xml_cmd_ptr, xml_cmd.len);
     try std.testing.expectEqualStrings(
         "sed -i 's/ServerName=\"[^\"]*\"/ServerName=\"My Submarine Server \\/ EU\"/' /opt/barotrauma-game/serversettings.xml",
         xml_cmd,
@@ -939,16 +962,16 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
 
     const empty_cmd_ptr = bridge_build_sed(
         cstrToI64("xml"),
-        cstrToI64("password"),
+        cstrToI64("ServerMessage"),
         cstrToI64(""),
         cstrToI64("/opt/barotrauma-game/serversettings.xml"),
         0,
         0,
     );
     const empty_cmd = ptrToSlice(empty_cmd_ptr).?;
-    defer std.heap.c_allocator.free(empty_cmd);
+    defer freeBridgeStr(empty_cmd_ptr, empty_cmd.len);
     try std.testing.expectEqualStrings(
-        "sed -i 's/password=\"[^\"]*\"/password=\"\"/' /opt/barotrauma-game/serversettings.xml",
+        "sed -i 's/ServerMessage=\"[^\"]*\"/ServerMessage=\"\"/' /opt/barotrauma-game/serversettings.xml",
         empty_cmd,
     );
 
@@ -961,7 +984,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
         0,
     );
     const bad_cmd = ptrToSlice(bad_cmd_ptr).?;
-    defer std.heap.c_allocator.free(bad_cmd);
+    defer freeBridgeStr(bad_cmd_ptr, bad_cmd.len);
     try std.testing.expectEqualStrings("error: invalid sed parameters", bad_cmd);
 }
 
@@ -969,7 +992,7 @@ test "overlayBarotraumaSchema enriches caller pairs_json without SSH" {
     const pairs = "[{\"key\":\"ServerName\",\"value\":\"Deep Europa\"},{\"key\":\"MaxPlayers\",\"value\":\"12\"}]";
     const out_ptr = bridge_overlay_schema(cstrToI64("barotrauma"), cstrToI64(pairs), 0, 0, 0, 0);
     const out_str = ptrToSlice(out_ptr).?;
-    defer std.heap.c_allocator.free(out_str);
+    defer freeBridgeStr(out_ptr, out_str.len);
 
     try std.testing.expect(std.mem.indexOf(u8, out_str, "\"key\":\"ServerName\",\"label\":\"Server Name\",\"type\":\"string\",\"group\":\"Server\",\"value\":\"Deep Europa\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out_str, "\"key\":\"MaxPlayers\",\"label\":\"Max Players\",\"type\":\"int\",\"group\":\"Server\",\"value\":\"12\",\"min\":1,\"max\":16") != null);
@@ -979,7 +1002,7 @@ test "autoInferSchema infers bool, int, float, and string types" {
     const pairs = "[{\"key\":\"pvp\",\"value\":\"True\"},{\"key\":\"max_players\",\"value\":\"16\"},{\"key\":\"ratio\",\"value\":\"0.75\"},{\"key\":\"cluster_name\",\"value\":\"World 1\"}]";
     const out_ptr = bridge_overlay_schema(cstrToI64("dst"), cstrToI64(pairs), 0, 0, 0, 0);
     const out_str = ptrToSlice(out_ptr).?;
-    defer std.heap.c_allocator.free(out_str);
+    defer freeBridgeStr(out_ptr, out_str.len);
 
     try std.testing.expect(std.mem.indexOf(u8, out_str, "{\"key\":\"pvp\",\"value\":\"True\",\"type\":\"bool\"}") != null);
     try std.testing.expect(std.mem.indexOf(u8, out_str, "{\"key\":\"max_players\",\"value\":\"16\",\"type\":\"int\"}") != null);
@@ -990,12 +1013,12 @@ test "autoInferSchema infers bool, int, float, and string types" {
 test "pssh_exec and bridge_apply_config_update reject error commands and invalid hosts without spawning" {
     const err_out_ptr = pssh_exec(cstrToI64("localhost"), cstrToI64("error: invalid sed parameters"), 0, 0, 0, 0);
     const err_out = ptrToSlice(err_out_ptr).?;
-    defer std.heap.c_allocator.free(err_out);
+    defer freeBridgeStr(err_out_ptr, err_out.len);
     try std.testing.expectEqualStrings("error: invalid sed parameters", err_out);
 
     const bad_host_ptr = pssh_exec(cstrToI64("-oProxyCommand=evil"), cstrToI64("cat /opt/barotrauma-game/serversettings.xml"), 0, 0, 0, 0);
     const bad_host = ptrToSlice(bad_host_ptr).?;
-    defer std.heap.c_allocator.free(bad_host);
+    defer freeBridgeStr(bad_host_ptr, bad_host.len);
     try std.testing.expectEqualStrings("error: invalid host", bad_host);
 
     const update_err_ptr = bridge_apply_config_update(
@@ -1007,7 +1030,7 @@ test "pssh_exec and bridge_apply_config_update reject error commands and invalid
         0,
     );
     const update_err = ptrToSlice(update_err_ptr).?;
-    defer std.heap.c_allocator.free(update_err);
+    defer freeBridgeStr(update_err_ptr, update_err.len);
     try std.testing.expect(std.mem.indexOf(u8, update_err, "\"status\":\"error\"") != null);
 }
 

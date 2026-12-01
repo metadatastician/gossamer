@@ -157,8 +157,9 @@ comptime {
 // bind by hand; libgossamer now registers them on demand so both the native
 // CLI and the future Ephapax-wasm CLI share one implementation. Without this
 // import the export is absent from libgossamer and the CLI fails to link.
+const ipc_handlers = @import("ipc_handlers.zig");
 comptime {
-    _ = @import("ipc_handlers.zig");
+    _ = ipc_handlers;
 }
 
 // Shell execution FFI functions (gossamer_shell_spawn, gossamer_shell_kill).
@@ -295,7 +296,7 @@ pub const BindingCallback = *const fn ([*:0]const u8, ?*anyopaque) callconv(.c) 
 ///                     delivered back to JS via g_idle_add when it completes
 ///
 /// The `plugin_id` field tracks which plugin registered this binding.
-/// When a plugin is unloaded, all bindings with its plugin_id are removed.
+/// A closed plugin channel rejects its bindings until replacement or window teardown.
 /// The IPC dispatcher checks plugin liveness before invoking the callback
 /// to prevent use-after-free on unloaded plugin code.
 pub const BindingEntry = struct {
@@ -311,7 +312,12 @@ pub const BindingEntry = struct {
     /// unloaded, the IPC call returns a clean error instead of crashing.
     plugin_id: u32 = 0,
 
+    pub fn unavailableMessage(self: BindingEntry) []const u8 {
+        return if (self.plugin_id == 0) "IPC channel closed" else "Plugin unloaded — handler no longer available";
+    }
+
     pub fn beginCall(self: BindingEntry) bool {
+        if (!plugin.isPluginLoaded(self.plugin_id)) return false;
         return if (self.channel) |channel| channel.beginCall() else true;
     }
 
@@ -479,6 +485,7 @@ pub const ChannelHandle = struct {
     /// Allocator
     allocator: std.mem.Allocator,
     mutex: std.Thread.Mutex = .{},
+    plugin_id: u32 = 0,
     references: usize = 1,
     inflight: usize = 0,
     cleanup_callback: ?*const fn (?*anyopaque) callconv(.c) void = null,
@@ -510,22 +517,33 @@ pub const ChannelHandle = struct {
     pub fn endCall(self: *ChannelHandle) void {
         self.mutex.lock();
         self.inflight -= 1;
-        const cb = if (!self.open and self.inflight == 0) self.cleanup_callback else null;
+        const should_clean = !self.open and self.inflight == 0;
+        const cb = if (should_clean) self.cleanup_callback else null;
         const data = self.cleanup_data;
         if (cb != null) self.cleanup_callback = null;
         self.mutex.unlock();
+        if (should_clean) ipc_handlers.clearOpsmSlotForChannel(@intCast(@intFromPtr(self)));
         if (cb) |cleanup_cb| cleanup_cb(data);
         self.release();
     }
 
     fn bind(self: *ChannelHandle, name: [:0]u8, entry: BindingEntry) !void {
-        const slot = try self.parent.bindings.getOrPut(name);
-        self.retain(); // Bindings keep a closed channel alive until window teardown.
-        if (slot.found_existing) {
-            self.allocator.free(name);
-            if (slot.value_ptr.channel) |old| old.release();
+        self.mutex.lock();
+        if (!self.open) {
+            self.mutex.unlock();
+            return error.ChannelClosed;
         }
+        const slot = self.parent.bindings.getOrPut(name) catch |err| {
+            self.mutex.unlock();
+            return err;
+        };
+        const previous = if (slot.found_existing) slot.value_ptr.channel else null;
+        if (slot.found_existing) self.allocator.free(name);
+        self.references += 1; // Bindings retain the channel until replacement or teardown.
         slot.value_ptr.* = entry;
+        slot.value_ptr.plugin_id = self.plugin_id;
+        self.mutex.unlock();
+        if (previous) |old| old.release();
     }
 };
 
@@ -3050,10 +3068,11 @@ pub export fn gossamer_channel_bind(
         return .null_pointer;
     };
 
-    if (!channel.open) {
+    if (!channel.beginCall()) {
         setError("Channel is closed");
         return .@"error";
     }
+    defer channel.endCall();
 
     const cb = callback orelse {
         setError("Null callback");
@@ -3082,8 +3101,12 @@ pub export fn gossamer_channel_bind(
         .callback = cb,
         .user_data = user_data,
         .channel = channel,
-    }) catch {
+    }) catch |err| {
         channel.allocator.free(duped_name);
+        if (err == error.ChannelClosed) {
+            setError("Channel is closed");
+            return .@"error";
+        }
         setError("Failed to register binding");
         return .out_of_memory;
     };
@@ -3116,10 +3139,11 @@ pub export fn gossamer_channel_bind_async(
         return .null_pointer;
     };
 
-    if (!channel.open) {
+    if (!channel.beginCall()) {
         setError("Channel is closed");
         return .@"error";
     }
+    defer channel.endCall();
 
     const cb = callback orelse {
         setError("Null callback");
@@ -3150,8 +3174,12 @@ pub export fn gossamer_channel_bind_async(
         .user_data = user_data,
         .channel = channel,
         .run_async = true,
-    }) catch {
+    }) catch |err| {
         channel.allocator.free(duped_name);
+        if (err == error.ChannelClosed) {
+            setError("Channel is closed");
+            return .@"error";
+        }
         setError("Failed to register async binding");
         return .out_of_memory;
     };
@@ -3176,14 +3204,19 @@ pub export fn gossamer_channel_close_with_cleanup(
     cleanup_data: ?*anyopaque,
 ) void {
     clearError();
-    const raw_ptr = @as(?*ChannelHandle, @ptrFromInt(@as(usize, @intCast(channel_ptr)))) orelse return;
+    const raw_ptr = @as(?*ChannelHandle, @ptrFromInt(@as(usize, @intCast(channel_ptr)))) orelse {
+        ipc_handlers.clearOpsmSlotForChannel(channel_ptr);
+        return;
+    };
     raw_ptr.mutex.lock();
     raw_ptr.open = false;
     raw_ptr.cleanup_callback = cleanup_callback;
     raw_ptr.cleanup_data = cleanup_data;
-    const cb = if (raw_ptr.inflight == 0) raw_ptr.cleanup_callback else null;
+    const should_clean = raw_ptr.inflight == 0;
+    const cb = if (should_clean) raw_ptr.cleanup_callback else null;
     if (cb != null) raw_ptr.cleanup_callback = null;
     raw_ptr.mutex.unlock();
+    if (should_clean) ipc_handlers.clearOpsmSlotForChannel(channel_ptr);
     if (cb) |cleanup_cb| cleanup_cb(cleanup_data);
     raw_ptr.release();
 }
@@ -3606,7 +3639,7 @@ pub fn ptrFromU64(val: u64) ?*GossamerHandle {
 }
 
 /// Convert a u64 from Idris2 FFI to a typed ChannelHandle pointer.
-fn channelFromU64(val: u64) ?*ChannelHandle {
+pub fn channelFromU64(val: u64) ?*ChannelHandle {
     if (val == 0) return null;
     return @ptrFromInt(@as(usize, @intCast(val)));
 }

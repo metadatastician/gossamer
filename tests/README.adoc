@@ -49,6 +49,22 @@ just test-zig-bench     # benchmarks (with -OReleaseFast)
 just test-display       # display-required tests (X11 / Wayland / Xvfb)
 ----
 
+== Groove discovery manifests
+
+The Joinery native workflow checks the Gossamer and Burble discovery manifests
+and Groove's generated passive CLI manifest with
+`bash tests/check-groove-manifests.sh /path/to/burble`. It uses the checkout's
+JSON files, Python's Draft 2020-12 `jsonschema` validator and Zig 0.15.2.
+The schema controls cover omitted, active, passive and invalid modes. The
+native checks cover lookup by capability type, including Burble's
+`spatial_audio` key advertising `spatial-audio`.
+
+The offline fixture in `tests/fixtures/groove/passive-manifest.json` is a
+byte copy of Groove's `examples/passive-manifest.json`. Groove CI regenerates
+it using `groove init --passive --service-id passive-example` in an empty
+directory. Joinery compares the files at the pinned Groove revision before
+validating and parsing them. Update the fixture and the pin together.
+
 == End-to-end smoke — `tests/e2e.sh`
 
 Higher-level harness that builds libgossamer, runs Zig tests, checks symbol
