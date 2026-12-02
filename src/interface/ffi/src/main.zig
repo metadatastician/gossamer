@@ -59,7 +59,7 @@ comptime {
     _ = @import("bebop_voice_signal.zig");
 }
 
-// Game Server Admin Bridge FFI functions (bridge_*, ssh_exec, json_field).
+// Game Server Admin Bridge FFI functions (bridge_*, ssh_exec, json_field, json_require_field).
 // Imported here to ensure all exports are included in the shared library.
 comptime {
     _ = @import("bridge_game_server.zig");

@@ -76,7 +76,8 @@ fn bridge_set_config(payload: String): String =
     // Parse the payload fields via FFI (JSON.parse equivalent)
     let server = __ffi("json_field", payload, "server") in
     let key = __ffi("json_field", payload, "key") in
-    let value = __ffi("json_field", payload, "value") in
+    // json_require_field: an ABSENT value is refused (error: missing field value); an explicit "" is still allowed.
+    let value = __ffi("json_require_field", payload, "value") in
     let vps = __ffi("bridge_get_vps_host") in
     let format = __ffi("bridge_resolve_config_format", server) in
     let configPath = __ffi("bridge_resolve_config_path", server) in
