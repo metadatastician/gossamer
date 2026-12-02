@@ -26,6 +26,8 @@
 // Opaque handle types
 typedef uint64_t GossamerHandle;
 typedef uint64_t ChannelHandle;
+// Capability token (64-bit; resource_kind encoded by the FFI layer)
+typedef uint64_t CapToken;
 
 // Result codes (must match Gossamer.ABI.Types.Result)
 typedef enum {
