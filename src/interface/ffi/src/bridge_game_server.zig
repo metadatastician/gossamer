@@ -63,9 +63,16 @@ fn getSshBinary() []const u8 {
 /// so Ephapax bridge callers and FFI helpers share a single host source of truth.
 export fn bridge_get_vps_host(_: i64, _: i64, _: i64, _: i64, _: i64, _: i64) callconv(.c) i64 {
     const allocator = std.heap.c_allocator;
-    const host = getVpsHost();
-    if (!isSafeHost(host)) return allocToI64(allocator, "localhost");
-    return allocToI64(allocator, host);
+    return allocToI64(allocator, checkedVpsHost(getVpsHost()));
+}
+
+/// Error text returned (instead of a host) when `GOSSAMER_VPS_HOST` is set but unsafe.
+/// It is never a valid host, so downstream `pssh_exec`/`isSafeHost` checks reject it
+/// loudly rather than silently targeting localhost.
+const INVALID_VPS_HOST_ERROR = "error: invalid GOSSAMER_VPS_HOST";
+
+fn checkedVpsHost(host: []const u8) []const u8 {
+    return if (isSafeHost(host)) host else INVALID_VPS_HOST_ERROR;
 }
 
 /// Accept 1–255 ASCII letters/digits or `.`, `-`, `_`, `@`, with no leading `-`.
@@ -830,9 +837,8 @@ fn autoInferSchema(allocator: std.mem.Allocator, pairs_json: []const u8) i64 {
     while (std.mem.indexOfPos(u8, pairs_json, pos, "{\"key\":\"")) |obj_start| {
         const key_start = obj_start + "{\"key\":\"".len;
         const key_end = std.mem.indexOfScalarPos(u8, pairs_json, key_start, '"') orelse break;
-        const key = pairs_json[key_start..key_end];
 
-        const obj_end = std.mem.indexOfScalarPos(u8, pairs_json, key_end, '}') orelse break;
+        const obj_end = findJsonObjectEnd(pairs_json, key_end + 1) orelse break;
         const obj_slice = pairs_json[obj_start .. obj_end + 1];
         pos = obj_end + 1;
 
@@ -870,6 +876,28 @@ fn autoInferSchema(allocator: std.mem.Allocator, pairs_json: []const u8) i64 {
 //==============================================================================
 // Helpers
 //==============================================================================
+
+/// Index of the `}` closing the JSON object whose body starts at or before `from`,
+/// ignoring braces inside string literals (so `"Crew } Alpha"` does not end it).
+fn findJsonObjectEnd(json: []const u8, from: usize) ?usize {
+    var in_str = false;
+    var i = from;
+    while (i < json.len) : (i += 1) {
+        const ch = json[i];
+        if (in_str) {
+            if (ch == '\\') {
+                i += 1;
+            } else if (ch == '"') {
+                in_str = false;
+            }
+        } else if (ch == '"') {
+            in_str = true;
+        } else if (ch == '}') {
+            return i;
+        }
+    }
+    return null;
+}
 
 /// Return true when `obj_slice` contains `quoted_key` followed by optional
 /// JSON whitespace and `:` (e.g. `"type":"int"` or `"type" : "enum"`).
@@ -1034,3 +1062,22 @@ test "pssh_exec and bridge_apply_config_update reject error commands and invalid
     try std.testing.expect(std.mem.indexOf(u8, update_err, "\"status\":\"error\"") != null);
 }
 
+test "autoInferSchema keeps a closing brace inside a string value" {
+    const allocator = std.testing.allocator;
+    const out_ptr = autoInferSchema(allocator, "[{\"key\":\"cluster_name\",\"value\":\"Crew } Alpha\"}]");
+    try std.testing.expect(out_ptr != 0);
+    const out = std.mem.span(@as([*:0]u8, @ptrFromInt(@as(usize, @intCast(out_ptr)))));
+    defer allocator.free(out.ptr[0 .. out.len + 1]);
+    try std.testing.expectEqualStrings(
+        "[{\"key\":\"cluster_name\",\"value\":\"Crew } Alpha\",\"type\":\"string\"}]",
+        out,
+    );
+}
+
+test "an unsafe GOSSAMER_VPS_HOST fails loudly instead of falling back to localhost" {
+    try std.testing.expectEqualStrings("vps.example.com", checkedVpsHost("vps.example.com"));
+    try std.testing.expectEqualStrings("localhost", checkedVpsHost("localhost"));
+    try std.testing.expectEqualStrings(INVALID_VPS_HOST_ERROR, checkedVpsHost("vps.example.com "));
+    try std.testing.expectEqualStrings(INVALID_VPS_HOST_ERROR, checkedVpsHost("-oProxyCommand=evil"));
+    try std.testing.expect(!isSafeHost(INVALID_VPS_HOST_ERROR));
+}
