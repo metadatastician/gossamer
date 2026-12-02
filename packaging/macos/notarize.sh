@@ -35,7 +35,7 @@
 #   Signed and stapled versions of:
 #     dist/macos/gossamer              (universal CLI binary)
 #     dist/macos/libgossamer.dylib     (universal library)
-#     dist/macos/gossamer-0.3.0.pkg    (installer package)
+#     dist/macos/gossamer-0.3.0-universal.pkg  (installer package)
 #     dist/macos/gossamer-0.3.0-universal.dmg  (disk image)
 
 set -euo pipefail
@@ -46,7 +46,23 @@ readonly VERSION="0.3.0"
 readonly DIST_DIR="dist/macos"
 readonly CLI_BINARY="${DIST_DIR}/gossamer"
 readonly LIB_BINARY="${DIST_DIR}/libgossamer.dylib"
-readonly PKG_FILE="${DIST_DIR}/gossamer-${VERSION}.pkg"
+PKG_FILE="${DIST_DIR}/gossamer-${VERSION}-universal.pkg"
+if [ ! -f "${PKG_FILE}" ]; then
+    PKG_CANDIDATES=()
+    for candidate in "${DIST_DIR}/gossamer-${VERSION}"-*.pkg; do
+        if [ -f "${candidate}" ]; then
+            PKG_CANDIDATES+=("${candidate}")
+        fi
+    done
+    if [ "${#PKG_CANDIDATES[@]}" -eq 1 ]; then
+        PKG_FILE="${PKG_CANDIDATES[0]}"
+    elif [ "${#PKG_CANDIDATES[@]}" -gt 1 ]; then
+        printf '[notarize.sh] ERROR: Multiple version-matched PKGs found without %s: %s\n' \
+            "${PKG_FILE}" "${PKG_CANDIDATES[*]}" >&2
+        exit 1
+    fi
+fi
+readonly PKG_FILE
 DMG_FILE="${DIST_DIR}/gossamer-${VERSION}-universal.dmg"
 if [ ! -f "${DMG_FILE}" ]; then
     DMG_CANDIDATES=()
