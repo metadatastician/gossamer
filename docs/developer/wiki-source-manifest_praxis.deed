@@ -1,0 +1,14 @@
+;; SPDX-License-Identifier: MPL-2.0
+;; SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
+;; Migrated from docs/developer/wiki-source-manifest.a2ml (retired .a2ml, standards#837).
+;; Metadata for docs/wikis/; see wiki-publishing.adoc for the current publishing format.
+(praxis-deed
+  :schema-version "1.0.0"
+  :canonical-name "gossamer-wiki-source"
+  (track
+    :id "wikis-track"
+    :level 2
+    :description "Long-form collaborative documentation and project knowledge base. docs/wikis/ mirrors the content structure of the project wiki.")
+  (invariant
+    :id "wiki-source-format"
+    :rule "Primary wiki format MUST be AsciiDoc (.adoc)"))

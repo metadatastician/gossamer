@@ -32,5 +32,5 @@ just wiki-sync       # commit + push docs/wikis/*.md to the wiki remote
 ----
 
 Override the target with `GOSSAMER_WIKI_REMOTE`. Wiki pages use Markdown, as required
-by the estate format gate and the sync recipe. The link:wiki-source-manifest.a2ml[legacy manifest]
+by the estate format gate and the sync recipe. The link:wiki-source-manifest_praxis.deed[wiki source manifest]
 records the earlier AsciiDoc policy and is kept in the repo for reference.
