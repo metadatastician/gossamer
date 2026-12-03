@@ -1,0 +1,14 @@
+;; SPDX-License-Identifier: MPL-2.0
+;; SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
+;; Migrated from docs/developer/wiki-source-manifest.a2ml (retired .a2ml, standards#837); the stale AsciiDoc rule was corrected to the 2026-09-19 Markdown ruling.
+;; Metadata for docs/wikis/; the format invariant matches gossamer_chora.deed (Markdown).
+(praxis-deed
+  :schema-version "1.0.0"
+  :canonical-name "gossamer-wiki-source"
+  (track
+    :id "wikis-track"
+    :level 2
+    :description "Long-form collaborative documentation and project knowledge base. docs/wikis/ mirrors the content structure of the project wiki.")
+  (invariant
+    :id "wiki-source-format"
+    :rule "Primary wiki format MUST be Markdown (.md) (owner ruling 2026-09-19: wikis are the .md home)"))
