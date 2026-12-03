@@ -118,6 +118,36 @@ fn isSafeConfigValue(val: []const u8) bool {
     return true;
 }
 
+/// JSON-escape `text` for embedding inside a JSON string literal.
+fn jsonEscape(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    var out = std.ArrayListUnmanaged(u8){};
+    errdefer out.deinit(allocator);
+    for (text) |ch| {
+        switch (ch) {
+            '"' => try out.appendSlice(allocator, "\\\""),
+            '\\' => try out.appendSlice(allocator, "\\\\"),
+            '\n' => try out.appendSlice(allocator, "\\n"),
+            '\r' => try out.appendSlice(allocator, "\\r"),
+            '\t' => try out.appendSlice(allocator, "\\t"),
+            else => if (ch < 0x20) {
+                const esc = try std.fmt.allocPrint(allocator, "\\u{x:0>4}", .{ch});
+                defer allocator.free(esc);
+                try out.appendSlice(allocator, esc);
+            } else try out.append(allocator, ch),
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+/// `{"status":"error","error":"<escaped text>"}` for an arbitrary diagnostic.
+fn errorJson(allocator: std.mem.Allocator, text: []const u8) ?i64 {
+    const esc = jsonEscape(allocator, text) catch return null;
+    defer allocator.free(esc);
+    const msg = std.fmt.allocPrint(allocator, "{{\"status\":\"error\",\"error\":\"{s}\"}}", .{esc}) catch return null;
+    defer allocator.free(msg);
+    return allocToI64(allocator, msg);
+}
+
 /// Escape `/`, `&`, and `\` in a validated config value before interpolating
 /// it into the RHS of a `sed` `s/.../.../` replacement expression.
 fn escapeSedReplacement(allocator: std.mem.Allocator, val: []const u8) ![]u8 {
@@ -170,6 +200,31 @@ fn runRemoteArgv(allocator: std.mem.Allocator, argv: []const []const u8) ![]u8 {
         return std.fmt.allocPrint(allocator, "error: remote command failed (exit {d})", .{exit_code});
     }
     return result.stdout;
+}
+
+/// Remove `pssh -i` decoration from stdout: the per-host `[n] HH:MM:SS [SUCCESS] host`
+/// status header and `Stderr: ` lines, so raw config reads see only remote stdout.
+fn stripPsshStatus(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
+    var out = std.ArrayListUnmanaged(u8){};
+    errdefer out.deinit(allocator);
+    var it = std.mem.splitScalar(u8, raw, '\n');
+    var first = true;
+    while (it.next()) |line| {
+        if (isPsshStatusLine(line)) continue;
+        if (!first) try out.append(allocator, '\n');
+        first = false;
+        try out.appendSlice(allocator, line);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn isPsshStatusLine(line: []const u8) bool {
+    if (std.mem.startsWith(u8, line, "Stderr: ")) return true;
+    // "[1] 12:34:56 [SUCCESS] host" / "[FAILURE]"
+    if (line.len < 3 or line[0] != '[') return false;
+    const close = std.mem.indexOfScalar(u8, line, ']') orelse return false;
+    for (line[1..close]) |c| if (c < '0' or c > '9') return false;
+    return std.mem.indexOf(u8, line, " [SUCCESS] ") != null or std.mem.indexOf(u8, line, " [FAILURE] ") != null;
 }
 
 /// Execute `cmd` on one or more hosts using `pssh` (estate standard) with
@@ -226,7 +281,9 @@ fn execRemoteCommandSlice(allocator: std.mem.Allocator, raw_hosts: []const u8, c
         }) catch return null;
 
         if (runRemoteArgv(allocator, pssh_argv.items)) |stdout| {
-            return stdout;
+            if (std.mem.startsWith(u8, stdout, "error:")) return stdout;
+            defer allocator.free(stdout);
+            return stripPsshStatus(allocator, stdout) catch null;
         } else |err| {
             if (err != error.FileNotFound) {
                 return std.fmt.allocPrint(allocator, "error: pssh exec failed: {}", .{err}) catch null;
@@ -302,32 +359,50 @@ export fn pssh_exec(hosts_ptr: i64, cmd_ptr: i64, _: i64, _: i64, _: i64, _: i64
 // JSON Field Extraction
 //==============================================================================
 
+/// Find the string value of `"field":"..."` in `json`; null when the key is absent.
+fn jsonFieldSlice(allocator: std.mem.Allocator, json: []const u8, field: []const u8) ?[]const u8 {
+    const search = std.fmt.allocPrint(allocator, "\"{s}\":\"", .{field}) catch return null;
+    defer allocator.free(search);
+
+    const start_idx = std.mem.indexOf(u8, json, search) orelse return null;
+    const value_start = start_idx + search.len;
+
+    var i: usize = value_start;
+    while (i < json.len) : (i += 1) {
+        if (json[i] == '"' and (i == 0 or json[i - 1] != '\\')) return json[value_start..i];
+    }
+    return null;
+}
+
 /// Extract a string field from a JSON object.
 /// Args: json_ptr (cstr), field_ptr (cstr)
-/// Returns: i64 ptr to extracted value string.
+/// Returns: i64 ptr to extracted value string ("" when absent).
 export fn json_field(json_ptr: i64, field_ptr: i64, _: i64, _: i64, _: i64, _: i64) callconv(.c) i64 {
     const allocator = std.heap.c_allocator;
 
     const json = ptrToSlice(json_ptr) orelse return allocToI64(allocator, "");
     const field = ptrToSlice(field_ptr) orelse return allocToI64(allocator, "");
 
-    // Search for "field":"value" pattern
-    const search = std.fmt.allocPrint(allocator, "\"{s}\":\"", .{field}) catch return 0;
-    defer allocator.free(search);
+    const value = jsonFieldSlice(allocator, json, field) orelse return allocToI64(allocator, "");
+    return allocToI64(allocator, value);
+}
 
-    const start_idx = std.mem.indexOf(u8, json, search) orelse return allocToI64(allocator, "");
-    const value_start = start_idx + search.len;
+/// Prefix of the error returned by `json_require_field` for an absent field.
+const MISSING_FIELD_ERROR = "error: missing field";
 
-    // Find closing quote
-    var i: usize = value_start;
-    while (i < json.len) : (i += 1) {
-        if (json[i] == '"' and (i == 0 or json[i - 1] != '\\')) {
-            const value = json[value_start..i];
-            const result = allocator.dupeZ(u8, value) catch return 0;
-            return @intCast(@intFromPtr(result.ptr));
-        }
-    }
-    return allocToI64(allocator, "");
+/// Like `json_field`, but an absent field returns `error: missing field <name>`
+/// instead of "". A present-but-empty value is still returned as "" (a valid
+/// value). Downstream builders propagate the `error:` text, so the update fails.
+export fn json_require_field(json_ptr: i64, field_ptr: i64, _: i64, _: i64, _: i64, _: i64) callconv(.c) i64 {
+    const allocator = std.heap.c_allocator;
+
+    const json = ptrToSlice(json_ptr) orelse return allocToI64(allocator, "error: null json");
+    const field = ptrToSlice(field_ptr) orelse return allocToI64(allocator, "error: null field");
+
+    if (jsonFieldSlice(allocator, json, field)) |value| return allocToI64(allocator, value);
+    const msg = std.fmt.allocPrint(allocator, "{s} {s}", .{ MISSING_FIELD_ERROR, field }) catch return 0;
+    defer allocator.free(msg);
+    return allocToI64(allocator, msg);
 }
 
 //==============================================================================
@@ -413,6 +488,11 @@ export fn bridge_build_sed(fmt_ptr: i64, key_ptr: i64, val_ptr: i64, path_ptr: i
     const value = ptrToSlice(val_ptr) orelse return 0;
     const path = ptrToSlice(path_ptr) orelse return 0;
 
+    // A missing payload field (json_require_field) must fail loudly, not become "".
+    if (std.mem.startsWith(u8, value, MISSING_FIELD_ERROR) or std.mem.startsWith(u8, key, MISSING_FIELD_ERROR)) {
+        return allocToI64(allocator, if (std.mem.startsWith(u8, key, MISSING_FIELD_ERROR)) key else value);
+    }
+
     if (!isSafeConfigIdentifier(format) or !isSafeConfigIdentifier(key) or !isSafeConfigValue(value) or !isSafeConfigPath(path)) {
         return allocToI64(allocator, "error: invalid sed parameters");
     }
@@ -421,11 +501,20 @@ export fn bridge_build_sed(fmt_ptr: i64, key_ptr: i64, val_ptr: i64, path_ptr: i
     defer allocator.free(escaped_value);
 
     const cmd = if (std.mem.eql(u8, format, "xml"))
-        // XML: sed -i 's/Key="[^"]*"/Key="NewValue"/' file
-        std.fmt.allocPrint(allocator, "sed -i 's/{s}=\"[^\"]*\"/{s}=\"{s}\"/' {s}", .{ key, key, escaped_value, path })
+        // XML: require the attribute to exist (sed exits 0 when nothing matches),
+        // then replace it only at a name boundary so `BotCount` never edits `MaxBotCount`.
+        std.fmt.allocPrint(
+            allocator,
+            "grep -qE '(^|[[:space:]<]){s}=\"' {s} && sed -i 's/\\([[:space:]<]\\){s}=\"[^\"]*\"/\\1{s}=\"{s}\"/' {s}",
+            .{ key, path, key, key, escaped_value, path },
+        )
     else if (std.mem.eql(u8, format, "ini"))
-        // INI: sed -i 's/^key *=.*/key = newvalue/' file
-        std.fmt.allocPrint(allocator, "sed -i 's/^{s} *=.*/{s} = {s}/' {s}", .{ key, key, escaped_value, path })
+        // INI: require the key to exist (sed exits 0 when nothing matches), then replace it.
+        std.fmt.allocPrint(
+            allocator,
+            "grep -qE '^{s} *=' {s} && sed -i 's/^{s} *=.*/{s} = {s}/' {s}",
+            .{ key, path, key, key, escaped_value, path },
+        )
     else
         return allocToI64(allocator, "error: unsupported config format");
 
@@ -455,17 +544,13 @@ export fn bridge_apply_config_update(host_ptr: i64, sed_cmd_ptr: i64, container_
         return allocToI64(allocator, "{\"status\":\"error\",\"error\":\"invalid container identifier\"}");
     }
     if (std.mem.startsWith(u8, sed_cmd, "error:")) {
-        const msg = std.fmt.allocPrint(allocator, "{{\"status\":\"error\",\"error\":\"{s}\"}}", .{sed_cmd}) catch return 0;
-        defer allocator.free(msg);
-        return allocToI64(allocator, msg);
+        return errorJson(allocator, sed_cmd) orelse 0;
     }
 
     const sed_out = execRemoteCommandSlice(allocator, host, sed_cmd, true) orelse return 0;
     defer allocator.free(sed_out);
     if (std.mem.startsWith(u8, sed_out, "error:")) {
-        const msg = std.fmt.allocPrint(allocator, "{{\"status\":\"error\",\"error\":\"{s}\"}}", .{sed_out}) catch return 0;
-        defer allocator.free(msg);
-        return allocToI64(allocator, msg);
+        return errorJson(allocator, sed_out) orelse 0;
     }
 
     const restart_cmd = std.fmt.allocPrint(allocator, "podman restart {s}", .{container}) catch return 0;
@@ -474,9 +559,7 @@ export fn bridge_apply_config_update(host_ptr: i64, sed_cmd_ptr: i64, container_
     const restart_out = execRemoteCommandSlice(allocator, host, restart_cmd, true) orelse return 0;
     defer allocator.free(restart_out);
     if (std.mem.startsWith(u8, restart_out, "error:")) {
-        const msg = std.fmt.allocPrint(allocator, "{{\"status\":\"error\",\"error\":\"{s}\"}}", .{restart_out}) catch return 0;
-        defer allocator.free(msg);
-        return allocToI64(allocator, msg);
+        return errorJson(allocator, restart_out) orelse 0;
     }
 
     const ok_json = std.fmt.allocPrint(allocator, "{{\"status\":\"ok\",\"key\":\"{s}\",\"value\":\"{s}\"}}", .{ key, value }) catch return 0;
@@ -984,7 +1067,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
     const xml_cmd = ptrToSlice(xml_cmd_ptr).?;
     defer freeBridgeStr(xml_cmd_ptr, xml_cmd.len);
     try std.testing.expectEqualStrings(
-        "sed -i 's/ServerName=\"[^\"]*\"/ServerName=\"My Submarine Server \\/ EU\"/' /opt/barotrauma-game/serversettings.xml",
+        "grep -qE '(^|[[:space:]<])ServerName=\"' /opt/barotrauma-game/serversettings.xml && sed -i 's/\\([[:space:]<]\\)ServerName=\"[^\"]*\"/\\1ServerName=\"My Submarine Server \\/ EU\"/' /opt/barotrauma-game/serversettings.xml",
         xml_cmd,
     );
 
@@ -999,7 +1082,7 @@ test "bridge_build_sed accepts spaces and empty values and escapes slashes" {
     const empty_cmd = ptrToSlice(empty_cmd_ptr).?;
     defer freeBridgeStr(empty_cmd_ptr, empty_cmd.len);
     try std.testing.expectEqualStrings(
-        "sed -i 's/ServerMessage=\"[^\"]*\"/ServerMessage=\"\"/' /opt/barotrauma-game/serversettings.xml",
+        "grep -qE '(^|[[:space:]<])ServerMessage=\"' /opt/barotrauma-game/serversettings.xml && sed -i 's/\\([[:space:]<]\\)ServerMessage=\"[^\"]*\"/\\1ServerMessage=\"\"/' /opt/barotrauma-game/serversettings.xml",
         empty_cmd,
     );
 
@@ -1081,3 +1164,94 @@ test "an unsafe GOSSAMER_VPS_HOST fails loudly instead of falling back to localh
     try std.testing.expectEqualStrings(INVALID_VPS_HOST_ERROR, checkedVpsHost("-oProxyCommand=evil"));
     try std.testing.expect(!isSafeHost(INVALID_VPS_HOST_ERROR));
 }
+
+/// Run `cmd` through `sh -c`; true iff it exited 0. (Test helper; POSIX only.)
+fn shOk(cmd: []const u8) !bool {
+    const r = try std.process.Child.run(.{ .allocator = std.testing.allocator, .argv = &.{ "sh", "-c", cmd } });
+    defer std.testing.allocator.free(r.stdout);
+    defer std.testing.allocator.free(r.stderr);
+    return switch (r.term) {
+        .Exited => |c| c == 0,
+        else => false,
+    };
+}
+
+fn buildSedOwned(format: [:0]const u8, key: [:0]const u8, val: [:0]const u8, path: [:0]const u8) ![]u8 {
+    const ptr = bridge_build_sed(cstrToI64(format.ptr), cstrToI64(key.ptr), cstrToI64(val.ptr), cstrToI64(path.ptr), 0, 0);
+    const cmd = ptrToSlice(ptr).?;
+    defer freeBridgeStr(ptr, cmd.len);
+    return std.testing.allocator.dupe(u8, cmd);
+}
+
+test "json_require_field refuses an absent field but accepts an empty one" {
+    const absent = ptrToSlice(json_require_field(cstrToI64("{\"server\":\"b\",\"key\":\"k\"}"), cstrToI64("value"), 0, 0, 0, 0)).?;
+    try std.testing.expectEqualStrings("error: missing field value", absent);
+    const empty_ptr = json_require_field(cstrToI64("{\"key\":\"k\",\"value\":\"\"}"), cstrToI64("value"), 0, 0, 0, 0);
+    try std.testing.expectEqualStrings("", ptrToSlice(empty_ptr).?);
+
+    // The error is propagated by bridge_build_sed, so the update is refused.
+    const cmd = try buildSedOwned("xml", "ServerName", "error: missing field value", "/tmp/x.xml");
+    defer std.testing.allocator.free(cmd);
+    try std.testing.expectEqualStrings("error: missing field value", cmd);
+}
+
+test "XML edit changes BotCount only, never the MaxBotCount suffix match, and fails when the key is absent" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "s.xml", .data = "<s MaxBotCount=\"8\" BotCount=\"2\" />\n" });
+    const real = try tmp.dir.realpathAlloc(std.testing.allocator, "s.xml");
+    defer std.testing.allocator.free(real);
+    const path = try std.testing.allocator.dupeZ(u8, real);
+    defer std.testing.allocator.free(path);
+
+    const cmd = try buildSedOwned("xml", "BotCount", "5", path);
+    defer std.testing.allocator.free(cmd);
+    try std.testing.expect(try shOk(cmd));
+    const after = try tmp.dir.readFileAlloc(std.testing.allocator, "s.xml", 1024);
+    defer std.testing.allocator.free(after);
+    try std.testing.expectEqualStrings("<s MaxBotCount=\"8\" BotCount=\"5\" />\n", after);
+
+    // Absent key: sed alone would exit 0 and the caller would restart; now it must fail.
+    const missing = try buildSedOwned("xml", "NoSuchKey", "1", path);
+    defer std.testing.allocator.free(missing);
+    try std.testing.expect(!(try shOk(missing)));
+}
+
+test "INI edit fails when the key is absent" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "c.ini", .data = "[A]\nport = 1\n" });
+    const real = try tmp.dir.realpathAlloc(std.testing.allocator, "c.ini");
+    defer std.testing.allocator.free(real);
+    const path = try std.testing.allocator.dupeZ(u8, real);
+    defer std.testing.allocator.free(path);
+    const ok = try buildSedOwned("ini", "port", "2", path);
+    defer std.testing.allocator.free(ok);
+    try std.testing.expect(try shOk(ok));
+    const bad = try buildSedOwned("ini", "nope", "2", path);
+    defer std.testing.allocator.free(bad);
+    try std.testing.expect(!(try shOk(bad)));
+}
+
+test "stripPsshStatus drops pssh -i headers and Stderr lines but keeps remote stdout" {
+    const a = std.testing.allocator;
+    const raw = "[1] 12:00:01 [SUCCESS] vps.example.com\nStderr: warning noise\n<s BotCount=\"2\" />\n";
+    const out = try stripPsshStatus(a, raw);
+    defer a.free(out);
+    try std.testing.expectEqualStrings("<s BotCount=\"2\" />\n", out);
+    // A config line that merely starts with '[' (an INI section) is kept.
+    const ini = try stripPsshStatus(a, "[1] 12:00:01 [SUCCESS] h\n[GAMEPLAY]\nx = 1\n");
+    defer a.free(ini);
+    try std.testing.expectEqualStrings("[GAMEPLAY]\nx = 1\n", ini);
+}
+
+test "error diagnostics are JSON-escaped" {
+    const a = std.testing.allocator;
+    const ptr = errorJson(a, "error: cannot open \"serversettings.xml\"\n").?;
+    const out = std.mem.span(@as([*:0]u8, @ptrFromInt(@as(usize, @intCast(ptr)))));
+    defer a.free(out.ptr[0 .. out.len + 1]);
+    try std.testing.expectEqualStrings("{\"status\":\"error\",\"error\":\"error: cannot open \\\"serversettings.xml\\\"\\n\"}", out);
+}
+
