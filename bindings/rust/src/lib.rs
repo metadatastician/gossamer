@@ -233,8 +233,9 @@ thread_local! {
 /// Invalid payloads and serialization failures fall back to an empty JSON object;
 /// handler errors become JSON error objects.
 extern "C" fn command_trampoline(payload: *const c_char, user_data: *mut c_void) -> *const c_char {
-    // SAFETY: user_data is a Box<CommandContext> that we allocated in App::command().
-    // We borrow it here (not consume) — the pointer remains valid.
+    // SAFETY: Channel admission keeps the boxed context live through this call.
+    // Sync bindings run on the UI thread. For worker bindings command_async
+    // requires the concrete handler to be Sync before erasing its type.
     let ctx = unsafe { &*(user_data as *const CommandContext) };
 
     // Parse the payload
@@ -495,8 +496,8 @@ impl App {
     /// main thread. Use this for I/O-heavy operations (HTTP, filesystem, DB)
     /// that would otherwise block the UI event loop and freeze the window.
     ///
-    /// The handler signature is identical to `command()` — the async dispatch
-    /// is handled internally by Gossamer's IPC layer.
+    /// Multiple workers may invoke this registration concurrently. Captured state
+    /// must therefore be safe to share across threads (`Sync`).
     ///
     /// Maximum 256 inflight async calls at any time; additional calls will
     /// be rejected with an error sent back to JavaScript.
@@ -514,9 +515,23 @@ impl App {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// A handler that captures a `Cell` can be registered with [`App::command`],
+    /// but cannot be shared by workers.
+    ///
+    /// ```compile_fail,E0277
+    /// # use gossamer_rs::App;
+    /// # fn register(app: &mut App) {
+    /// let calls = std::cell::Cell::new(0);
+    /// app.command_async("count", move |_| {
+    ///     calls.set(calls.get() + 1);
+    ///     Ok(serde_json::json!(calls.get()))
+    /// });
+    /// # }
+    /// ```
     pub fn command_async<F>(&mut self, name: &str, handler: F)
     where
-        F: Fn(serde_json::Value) -> Result<serde_json::Value, String> + Send + 'static,
+        F: Fn(serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync + 'static,
     {
         let ctx = Box::new(CommandContext {
             handler: Box::new(handler),
