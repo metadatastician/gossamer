@@ -1,0 +1,9 @@
+{
+  "productName": "Hello Gossamer",
+  "version": "0.1.0",
+  "identifier": "dev.gossamer.hello",
+  "build": { "frontendDist": "." },
+  "app": {
+    "windows": [{ "title": "Hello Gossamer", "width": 520, "height": 320 }]
+  }
+}

@@ -275,9 +275,9 @@ platforms:
 run-example name:
     {{ephapax}} run examples/{{name}}/main.eph
 
-# Run the hello example
-hello: build-ffi
-    {{ephapax}} run examples/hello/main.eph
+# Build and launch the desktop IPC example (requires a display)
+hello: build-cli
+    cd examples/hello && ../../cli/zig-out/bin/gossamer run
 
 # Run the groove session-lease demo against a LIVE groove service: connects
 # soft (short TTL) and lets it lapse, connects hard, heartbeats 3 windows,
@@ -397,47 +397,49 @@ doctor:
     set -euo pipefail
     ok=0; fail=0
     check() {
+        local hint="$1"
+        shift
         if "$@" >/dev/null 2>&1; then
             echo "  [ok] $1"
-            ((ok++))
+            ((++ok))
         else
-            echo "  [MISSING] $1 — $2"
-            ((fail++))
+            echo "  [MISSING] $1 — $hint"
+            ((++fail))
         fi
     }
     echo "=== Gossamer Doctor ==="
     echo "--- Core (required) ---"
-    check zig version "asdf install zig 0.14.0"
-    check pkg-config --version "sudo dnf install pkg-config"
-    check just --version "cargo install just"
+    check "install Zig 0.15.2" zig version
+    check "install pkg-config" pkg-config --version
+    check "install just" just --version
     if pkg-config --exists gtk+-3.0 2>/dev/null; then
         echo "  [ok] gtk3 (pkg-config)"
-        ((ok++))
+        ((++ok))
     else
         echo "  [MISSING] gtk3-devel — sudo dnf install gtk3-devel"
-        ((fail++))
+        ((++fail))
     fi
     if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
         echo "  [ok] webkit2gtk-4.1 (pkg-config)"
-        ((ok++))
+        ((++ok))
     else
         echo "  [MISSING] webkit2gtk4.1-devel — sudo dnf install webkit2gtk4.1-devel"
-        ((fail++))
+        ((++fail))
     fi
     echo ""
     echo "--- Ephapax (for .eph type checking) ---"
-    if [ -x "$(eval echo {{ephapax}})" ]; then
+    if command -v "{{ephapax}}" >/dev/null; then
         echo "  [ok] ephapax compiler"
-        ((ok++))
+        ((++ok))
     else
         echo "  [MISSING] ephapax — cd ~/Documents/hyperpolymath-repos/ephapax && cargo build -p ephapax-cli"
-        ((fail++))
+        ((++fail))
     fi
     echo ""
     echo "--- Optional ---"
     if command -v idris2 >/dev/null 2>&1; then
         echo "  [ok] idris2 (ABI definitions)"
-        ((ok++))
+        ((++ok))
     else
         echo "  [info] idris2 not found (optional — for ABI layer)"
     fi

@@ -10,24 +10,25 @@ Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 - **Zig FFI** — High-performance C ABI implementation via libgossamer
 - **Idris2** — Formal verification layer for ABI correctness proofs
 
-## Quick Start
+## Launch the desktop example
+
+From a Linux desktop or WSLg session, put Zig 0.15.2 and `just` on your PATH.
+On Debian, install the native build dependencies with
+`sudo apt install pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`.
 
 ```bash
-# Check prerequisites
-just doctor
-
-# Build the FFI library and CLI
-just build
-
-# Run the hello example (requires X11/Wayland)
 just hello
-
-# Run all tests
-just test
-
-# Benchmark core operations
-just test-zig-bench
 ```
+
+The recipe builds the native CLI and opens **Hello Gossamer**. Click **Read
+window mode**. The page displays the native reply `{"ok":true,"mode":"free"}`.
+Close the window using its title bar and run the command again to relaunch.
+On WSLg, `GDK_BACKEND=x11 just hello` selects the X11 display.
+
+The example consists of `examples/hello/gossamer.conf.json` and
+`examples/hello/index.html`. To launch the existing build directly, run
+`(cd examples/hello && ../../cli/zig-out/bin/gossamer run)` from the repository
+root. Ephapax and Idris2 are needed for their respective development checks.
 
 ## Configuration Files
 
@@ -40,11 +41,11 @@ just test-zig-bench
 
 ## Top 5 Files to Read First
 
-1. **README.adoc** — Project philosophy and overview
+1. **README.md** — Project philosophy and overview
 2. **Justfile** — Build recipes and development workflow
-3. **src/interface/ffi/main.zig** — FFI implementation (libgossamer)
+3. **src/interface/ffi/src/main.zig** — FFI implementation (libgossamer)
 4. **src/core/Shell.eph** — Main application module (linear types)
-5. **examples/hello/main.eph** — Minimal runnable example
+5. **examples/hello/index.html** — Desktop example and native IPC request
 
 ## Key Commands
 
@@ -53,7 +54,7 @@ just test-zig-bench
 | Build FFI + CLI + type-check | `just build` |
 | Run conformance tests | `just test-conformance` |
 | Type-check Ephapax code | `just check` |
-| Install CLI to ~/.local/bin | `just install` |
+| Install the Ephapax/Wasm launcher to ~/.local/bin | `just install` |
 | View all available recipes | `just` |
 | Auto-heal missing dependencies | `just heal` |
 
