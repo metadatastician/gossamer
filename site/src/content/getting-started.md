@@ -10,6 +10,7 @@ date: 2026-03-29
 # Getting Started with Gossamer
 
 ## Prerequisites
+Install `just` and put Zig 0.15.2 on your PATH.
 
 | Platform | Dependencies |
 |----------|-------------|
@@ -23,58 +24,26 @@ date: 2026-03-29
 ```bash
 git clone https://github.com/metadatastician/gossamer
 cd gossamer
-just build-ffi     # Build libgossamer.so (Zig FFI)
-just hello         # Run the hello world example
+just hello
 ```
 
-## Your First Application
+The recipe builds the native CLI and opens the Hello Gossamer desktop window.
+Click **Read window mode** to see the native reply `{"ok":true,"mode":"free"}`.
+Close the window and run `just hello` again to relaunch. On WSLg, use
+`GDK_BACKEND=x11 just hello` to select the X11 display.
 
-Create a file `app.eph`:
+## Your first application
 
-```
-// A minimal Gossamer application
-let main = fn() -> !{
-  let win = gossamer_create("My App", 800, 600);
-  gossamer_set_html(win, "<h1>Hello, Gossamer!</h1>");
-  gossamer_run(win);
-}
-```
-
-Run it:
+The desktop example uses two files in `examples/hello/`. Edit `index.html`
+to change the page and `gossamer.conf.json` to change the window title or
+size. Relaunch from the repository root with the CLI built by `just hello`.
 
 ```bash
-just run app.eph
+(cd examples/hello && ../../cli/zig-out/bin/gossamer run)
 ```
 
-## Project Structure
-
-```
-your-app/
-  src/
-    main.eph           # Entry point (Ephapax)
-    App.res             # Frontend (ReScript, optional)
-  src/interface/
-    abi/Types.idr       # ABI proofs (Idris2)
-    ffi/src/main.zig    # Platform bindings (Zig)
-```
-
-## IPC Communication
-
-Gossamer provides typed IPC between the frontend (JavaScript/ReScript) and
-backend (Ephapax/Zig). Register commands with `gossamer_channel_bind`:
-
-```
-gossamer_channel_bind(win, "greet", fn(payload) -> String {
-  "Hello, " ++ payload ++ "!"
-});
-```
-
-Call from JavaScript:
-
-```javascript
-const result = await gossamerInvoke("greet", "World");
-// result === "Hello, World!"
-```
+The button calls `await window.gossamer.window_guard_get()`. The native
+handler reads the window's current guard mode and returns it to the page.
 
 ## Next Steps
 
