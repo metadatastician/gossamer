@@ -526,7 +526,7 @@ tour:
 # ═══════════════════════════════════════════════════════════════
 
 # Build .deb package for Debian/Ubuntu
-package-deb: build-ffi-release build-launcher-release
+package-deb: build-cli-release build-launcher-release
     bash scripts/package-deb.sh
 
 # Build .rpm package for Fedora/RHEL
