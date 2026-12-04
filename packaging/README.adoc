@@ -2,3 +2,22 @@
 = Packaging
 Platform-specific packaging recipes for distributing gossamer to end users.
 Subdirectories cover `debian/` (APT), `flatpak/` (Flatpak/Flathub), `macos/` (notarised DMG), `rpm/` (RPM spec), and `windows/` (WiX installer).
+
+== Debian desktop candidate
+
+On amd64, `just package-deb` runs the release builds and stages the binary
+package in `dist/linux/`. Install `patchelf` alongside the Zig, GTK/WebKit,
+Ephapax and static Wasmtime build dependencies used by the Linux packaging job.
+Install the resulting package with `sudo apt install ./dist/linux/gossamer_0.3.0_amd64.deb`.
+
+From a graphical session, launch the bundled Window Controls project:
+
+[source,sh]
+----
+cd /usr/share/gossamer/examples/window-controls
+gossamer-desktop run
+----
+
+Use the same command in a project containing `gossamer.conf.json` and built
+frontend assets. The `gossamer` command runs the typed-Wasm CLI.
+Remove the package and its bundled example with `sudo apt purge gossamer`.
