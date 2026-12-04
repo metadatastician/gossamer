@@ -58,14 +58,15 @@ The architecture is:
 | `cargo install just`
 |===
 
-TIP: Run `just doctor` to verify all prerequisites, or `just deps`
-for the quick check.
+On Debian, install the native dependencies with
+`sudo apt install pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`.
+The desktop example uses Zig 0.15.2, just and a graphical session.
+Use `just doctor` for the broader development toolchain check.
 
 == Clone and Build
 
 [source,bash]
 ----
-cd ~/Documents/hyperpolymath-repos
 git clone https://github.com/metadatastician/gossamer
 cd gossamer
 ----
@@ -89,7 +90,7 @@ just build-cli
 
 Links against `libgossamer.so` to produce the `gossamer` binary.
 
-=== Build Everything
+=== Optional development build
 
 [source,bash]
 ----
@@ -107,16 +108,23 @@ Runs `build-ffi`, `build-cli`, and `check` (Ephapax type checking).
 just hello
 ----
 
-Opens a webview window rendered via GTK/WebKit2GTK.
+This builds the native CLI and opens *Hello Gossamer*. Click *Read window mode*
+to send a request to the native handler. The page displays
+`{"ok":true,"mode":"free"}`. Close the window using its title bar, then run
+`just hello` again. On WSLg, `GDK_BACKEND=x11 just hello` selects X11.
 
-=== Install the CLI
+To reuse the built CLI from the checkout, run
+`(cd examples/hello && ../../cli/zig-out/bin/gossamer run)`.
+The CLI reads the configuration and HTML from the example directory.
+
+=== Install the Ephapax/Wasm CLI
 
 [source,bash]
 ----
 just install
 ----
 
-Copies the `gossamer` binary to `~/.local/bin/gossamer`.
+Installs the Wasm launcher and its guest module. The desktop example above uses the native CLI from `just build-cli`.
 
 == Run Tests
 

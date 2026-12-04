@@ -58,6 +58,8 @@ extern fn gossamer_create_ex(
 extern fn gossamer_navigate(handle: u64, url: [*:0]const u8) c_int;
 extern fn gossamer_load_html(handle: u64, html: [*:0]const u8) c_int;
 extern fn gossamer_channel_open(handle: u64) u64;
+extern fn gossamer_channel_close(channel: u64) void;
+extern fn gossamer_destroy(handle: u64) void;
 extern fn gossamer_channel_register_defaults(channel: u64, handle_ptr: ?*anyopaque) void;
 extern fn gossamer_channel_authorize_opsm(channel: u64, shell_token: u64) c_int;
 extern fn gossamer_cap_grant(resource_kind: u32) u64;
@@ -83,7 +85,6 @@ const AppMode = enum {
 };
 
 const PANLL_GROOVE_ID: u32 = 4;
-
 
 //==============================================================================
 // Config types (matching gossamer.conf.json schema)
@@ -388,7 +389,9 @@ fn cmdDev(allocator: std.mem.Allocator, config: Config, config_data: []const u8)
     }
 
     const handle = @intFromPtr(handle_ptr.?);
+    errdefer gossamer_destroy(handle);
     const channel = gossamer_channel_open(handle);
+    defer if (channel != 0) gossamer_channel_close(channel);
     if (channel != 0) {
         out("  \x1b[32m✓\x1b[0m IPC bridge injected\n", .{});
 
@@ -513,8 +516,10 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
     );
     if (handle_ptr == null) return error.WebviewCreateFailed;
     const handle = @intFromPtr(handle_ptr.?);
+    errdefer gossamer_destroy(handle);
 
     const channel = gossamer_channel_open(handle);
+    defer if (channel != 0) gossamer_channel_close(channel);
     if (channel != 0) {
         gossamer_channel_register_defaults(channel, handle_ptr.?);
         if (config.allow_shell) {
@@ -535,7 +540,7 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
 
     const html_z = try allocator.dupeZ(u8, html);
     defer allocator.free(html_z);
-    _ = gossamer_load_html(handle, html_z);
+    if (gossamer_load_html(handle, html_z) != 0) return error.WebviewLoadFailed;
 
     out("  \x1b[32m✓\x1b[0m Loaded {s}\n\n", .{index_path});
     gossamer_run(handle);

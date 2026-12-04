@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Hello Gossamer</title>
+  <style>
+    :root { font: 100% system-ui, sans-serif; color: #183132; background: #f7faf8; }
+    main { max-width: 34rem; margin: 2rem auto; padding: 0 1.5rem; }
+    button { padding: .55rem .9rem; font: inherit; background: #195d50; color: white; border: 0; border-radius: .3rem; }
+    output { display: block; margin-top: 1rem; font-family: monospace; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Hello Gossamer</h1>
+    <p>Ask the native window for its current guard mode.</p>
+    <button type="button" id="read-mode">Read window mode</button>
+    <output for="read-mode" aria-label="Native reply">No reply yet.</output>
+  </main>
+  <script>
+    const reply = document.querySelector('output');
+    document.querySelector('button').addEventListener('click', async () => {
+      try {
+        const mode = await window.gossamer.window_guard_get();
+        reply.textContent = JSON.stringify(mode);
+      } catch (error) {
+        reply.textContent = error.message;
+      }
+    });
+  </script>
+</body>
+</html>
