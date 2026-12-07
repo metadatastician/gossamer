@@ -56,7 +56,7 @@ workflows:
     '.github/workflows/lock-sync-gate.yml': []
     '.github/workflows/main-estate-audit.yml':
         - 'actions/checkout@v7.0.1'
-        - 'hyperpolymath/cicd-suite@main'
+        - 'hyperpolymath/cicd-suite@6cb08dde98b70d20ad2d506e77dd6a517503eb08'
     '.github/workflows/mirror.yml': []
     '.github/workflows/no-js-scan.yml':
         - 'actions/checkout@v7.0.1'
@@ -148,7 +148,7 @@ dependencies:
         commit: 'sha1-abea47f85e598557f500fa1fd2ab7464fcb39406'
         owner_id: 1006268
         repo_id: 212984112
-    'hyperpolymath/cicd-suite@main':
+    'hyperpolymath/cicd-suite@6cb08dde98b70d20ad2d506e77dd6a517503eb08':
         ref: 'main'
         commit: 'sha1-6cb08dde98b70d20ad2d506e77dd6a517503eb08'
         owner_id: 6759885
