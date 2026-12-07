@@ -275,7 +275,7 @@ const gtk_dialog = struct {
 
             var first = true;
             while (current) |node| {
-                const filename: ?[*:0]u8 = @ptrCast(@alignCast(node.data));
+                const filename: ?[*:0]u8 = @ptrCast(node.data);
                 if (filename) |f| {
                     if (!first) {
                         paths.append(allocator, '\n') catch break;

@@ -121,7 +121,7 @@ export fn gossamer_conf_load(
     conf.* = .{ .parsed = parsed };
 
     main.clearError();
-    return @ptrCast(conf);
+    return conf;
 }
 
 /// Resolve a dotted path. Returns a null-terminated dupe of the string

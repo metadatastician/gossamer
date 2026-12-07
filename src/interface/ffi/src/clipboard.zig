@@ -73,7 +73,7 @@ const gtk_clipboard = struct {
             }
             return 0;
         }
-        defer c.g_free(@ptrCast(text_ptr));
+        defer c.g_free(text_ptr);
 
         const text = std.mem.span(text_ptr.?);
         const copy_len = @min(text.len, if (buf_len > 0) buf_len - 1 else 0);
