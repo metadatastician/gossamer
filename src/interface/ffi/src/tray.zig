@@ -75,7 +75,7 @@ const gtk_tray = struct {
 
         // Create context menu
         const menu = c.gtk_menu_new() orelse {
-            c.g_object_unref(@ptrCast(status_icon));
+            c.g_object_unref(status_icon);
             return 0;
         };
 
@@ -96,20 +96,20 @@ const gtk_tray = struct {
 
         // Connect right-click signal to show menu
         _ = c.g_signal_connect_data(
-            @ptrCast(status_icon),
+            status_icon,
             "popup-menu",
             @ptrCast(&onTrayPopup),
-            @ptrCast(handle),
+            handle,
             null,
             0,
         );
 
         // Connect left-click signal
         _ = c.g_signal_connect_data(
-            @ptrCast(status_icon),
+            status_icon,
             "activate",
             @ptrCast(&onTrayActivate),
-            @ptrCast(handle),
+            handle,
             null,
             0,
         );
@@ -122,7 +122,7 @@ const gtk_tray = struct {
         const handle = trayFromU64(handle_ptr) orelse return;
 
         c.gtk_status_icon_set_visible(handle.status_icon, 0);
-        c.g_object_unref(@ptrCast(handle.status_icon));
+        c.g_object_unref(handle.status_icon);
         c.gtk_widget_destroy(handle.menu);
 
         handle.window = null;
@@ -140,7 +140,7 @@ const gtk_tray = struct {
 
         // Pack the item_id into the signal userdata
         _ = c.g_signal_connect_data(
-            @ptrCast(menu_item),
+            menu_item,
             "activate",
             @ptrCast(&onMenuItemActivate),
             @ptrFromInt(@as(usize, item_id)),
@@ -232,8 +232,8 @@ const gtk_tray = struct {
             @ptrCast(handle.menu),
             null, // parent_menu_shell
             null, // parent_menu_item
-            @ptrCast(&c.gtk_status_icon_position_menu), // position func
-            @ptrCast(status_icon), // position func data
+            &c.gtk_status_icon_position_menu, // position func
+            status_icon, // position func data
             button,
             activate_time,
         );

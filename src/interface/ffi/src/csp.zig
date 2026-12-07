@@ -190,7 +190,7 @@ const gtk_csp = struct {
 
         // Schedule JS evaluation on the GTK main thread.
         // g_idle_add is documented as thread-safe in GLib.
-        _ = c.g_idle_add(@ptrCast(&emitIdleCallback), @ptrCast(ctx));
+        _ = c.g_idle_add(&emitIdleCallback, ctx);
 
         main.clearError();
         return .ok;
@@ -262,7 +262,7 @@ const gtk_csp = struct {
             .js = js,
         };
 
-        _ = c.g_idle_add(@ptrCast(&emitIdleCallback), @ptrCast(ctx));
+        _ = c.g_idle_add(&emitIdleCallback, ctx);
 
         main.clearError();
         return .ok;

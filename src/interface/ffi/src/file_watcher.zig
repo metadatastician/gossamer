@@ -440,7 +440,7 @@ fn scheduleReload(handle: u64) void {
                 .handle = handle,
                 .js = "location.reload(true)",
             };
-            _ = glib.g_idle_add(@ptrCast(&reloadIdleCallback), @ptrCast(ctx));
+            _ = glib.g_idle_add(&reloadIdleCallback, ctx);
         },
         else => {},
     }
@@ -625,7 +625,7 @@ export fn gossamer_watcher_start(
         std.heap.c_allocator.destroy(state);
         return null;
     };
-    return @ptrCast(state);
+    return state;
 }
 
 /// Stop the watcher started by gossamer_watcher_start. Blocks until the

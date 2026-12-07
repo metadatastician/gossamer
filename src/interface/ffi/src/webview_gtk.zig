@@ -365,7 +365,7 @@ pub fn destroy(state: *WebviewState) void {
 
 // Signal handler: called when the GTK window is destroyed.
 pub fn attachLifecycle(handle: *GossamerHandle) void {
-    _ = c.g_signal_connect_data(@ptrCast(handle.webview.window), "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
+    _ = c.g_signal_connect_data(handle.webview.window, "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
 }
 
 fn onWindowDestroy(_: ?*c.GtkWidget, user_data: ?*anyopaque) callconv(.c) void {
@@ -463,10 +463,10 @@ pub fn registerIPCHandler(state: *WebviewState, handle: *GossamerHandle) Platfor
 
     // Connect the signal, passing the GossamerHandle as userdata
     _ = c.g_signal_connect_data(
-        @ptrCast(manager),
+        manager,
         "script-message-received::gossamer_ipc",
         @ptrCast(&onIPCMessage),
-        @ptrCast(handle),
+        handle,
         null,
         0,
     );
@@ -476,10 +476,10 @@ pub fn registerIPCHandler(state: *WebviewState, handle: *GossamerHandle) Platfor
     // mode is locked or read_only, the handler returns TRUE to block close.
     // The GossamerHandle pointer is passed as userdata.
     _ = c.g_signal_connect_data(
-        @ptrCast(state.window),
+        state.window,
         "delete-event",
         @ptrCast(&onDeleteEvent),
-        @ptrCast(handle),
+        handle,
         null,
         0,
     );
@@ -534,7 +534,7 @@ fn onIPCMessage(
     if (msg_raw == null) return;
     defer c.g_free(msg_raw);
 
-    const msg: [*:0]const u8 = @ptrCast(msg_raw);
+    const msg: [*:0]const u8 = msg_raw;
     const msg_slice = std.mem.span(msg);
 
     const allocator = std.heap.c_allocator;
@@ -710,7 +710,7 @@ fn asyncWorkerFn(ctx: *AsyncIPCContext) void {
     // Schedule response delivery on the GTK main thread.
     // g_idle_add is thread-safe and will call asyncIdleCallback
     // during the next idle iteration of the GLib main loop.
-    _ = c.g_idle_add(@ptrCast(&asyncIdleCallback), @ptrCast(ctx));
+    _ = c.g_idle_add(&asyncIdleCallback, ctx);
 }
 
 /// GLib idle callback — runs on the GTK main thread.

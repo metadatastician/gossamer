@@ -536,7 +536,7 @@ pub export fn gossamer_ssg_build_site(
 
         // Apply template substitution.
         const result_ptr = gossamer_ssg_template_substitute(
-            @ptrCast(tmpl.ptr),
+            tmpl.ptr,
             vars_z.ptr,
         ) orelse continue;
         const result_html = mem.span(result_ptr);

@@ -142,15 +142,15 @@ fn reserveSlot() ?*PluginEntry {
 /// The vtable is populated once at first load with pointers to the real
 /// exported functions. All plugins share the same vtable instance.
 var vtable_instance: GossamerVtable = .{
-    .eval = @ptrCast(&vtable_eval),
-    .emit = @ptrCast(&vtable_emit),
-    .emit_binary = @ptrCast(&vtable_emit_binary),
-    .channel_bind = @ptrCast(&vtable_channel_bind),
-    .channel_bind_async = @ptrCast(&vtable_channel_bind_async),
-    .cap_grant = @ptrCast(&vtable_cap_grant),
-    .cap_check = @ptrCast(&vtable_cap_check),
-    .cap_revoke = @ptrCast(&vtable_cap_revoke),
-    .last_error = @ptrCast(&vtable_last_error),
+    .eval = &vtable_eval,
+    .emit = &vtable_emit,
+    .emit_binary = &vtable_emit_binary,
+    .channel_bind = &vtable_channel_bind,
+    .channel_bind_async = &vtable_channel_bind_async,
+    .cap_grant = &vtable_cap_grant,
+    .cap_check = &vtable_cap_check,
+    .cap_revoke = &vtable_cap_revoke,
+    .last_error = &vtable_last_error,
 };
 
 // Vtable trampolines — thin C-ABI wrappers that delegate to the exported

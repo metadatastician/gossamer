@@ -79,7 +79,7 @@ export fn gossamer_shell_spawn(
     };
 
     main.clearError();
-    return @ptrCast(wrapper);
+    return wrapper;
 }
 
 /// Terminate a previously-spawned child and wait for it. Sends SIGTERM
