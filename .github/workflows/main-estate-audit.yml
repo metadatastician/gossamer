@@ -22,16 +22,16 @@ jobs:
       - uses: actions/checkout@v7.0.1
       
       - name: Required Files Gate
-        uses: hyperpolymath/cicd-suite/actions/required-files-check@main
+        uses: hyperpolymath/cicd-suite/actions/required-files-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Code Hygiene Gate
-        uses: hyperpolymath/cicd-suite/actions/code-hygiene-check@main
+        uses: hyperpolymath/cicd-suite/actions/code-hygiene-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Manifest Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/manifest-check@main
+        uses: hyperpolymath/cicd-suite/actions/manifest-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Idris2 ABI Purity Gate
-        uses: hyperpolymath/cicd-suite/actions/idris2-abi-check@main
+        uses: hyperpolymath/cicd-suite/actions/idris2-abi-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       # Renamed upstream: cicd-suite b25f613 (2026-09-21) deleted
       # actions/zig-hexadeca-check and shipped the identical check under
@@ -41,67 +41,67 @@ jobs:
       # hyperpolymath/cicd-suite run 35548451498). Rule body is unchanged:
       # `git grep -E 'std\.fs|std\.io' -- '*.zig'` -> ::error:: + exit 1.
       - name: Zig Unified API Adapter Gate
-        uses: hyperpolymath/cicd-suite/actions/zig-unified-api-adapter-check@main
+        uses: hyperpolymath/cicd-suite/actions/zig-unified-api-adapter-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Contractile Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/contractile-validation-check@main
+        uses: hyperpolymath/cicd-suite/actions/contractile-validation-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Recipes Set Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/recipes-set-check@main
+        uses: hyperpolymath/cicd-suite/actions/recipes-set-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Affirmation Document Gate
-        uses: hyperpolymath/cicd-suite/actions/affirmation-check@main
+        uses: hyperpolymath/cicd-suite/actions/affirmation-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Academic Referencing Gate
-        uses: hyperpolymath/cicd-suite/actions/referencing-check@main
+        uses: hyperpolymath/cicd-suite/actions/referencing-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Semantic Audit Gate
-        uses: hyperpolymath/cicd-suite/actions/semantic-audit-check@main
+        uses: hyperpolymath/cicd-suite/actions/semantic-audit-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: SPDX License Gate
-        uses: hyperpolymath/cicd-suite/actions/spdx-license-check@main
+        uses: hyperpolymath/cicd-suite/actions/spdx-license-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Proof Runner Gate
-        uses: hyperpolymath/cicd-suite/actions/proof-runner-check@main
+        uses: hyperpolymath/cicd-suite/actions/proof-runner-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: PRAT Testing Gate
-        uses: hyperpolymath/cicd-suite/actions/prat-check@main
+        uses: hyperpolymath/cicd-suite/actions/prat-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Panic Attack & Pons Gate
-        uses: hyperpolymath/cicd-suite/actions/custom-tools-check@main
+        uses: hyperpolymath/cicd-suite/actions/custom-tools-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: WWW & Well-Known Compliance Gate
-        uses: hyperpolymath/cicd-suite/actions/www-compliance-check@main
+        uses: hyperpolymath/cicd-suite/actions/www-compliance-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: BoJ Cartridge Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/boj-cartridge-check@main
+        uses: hyperpolymath/cicd-suite/actions/boj-cartridge-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Formatting Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/formatting-check@main
+        uses: hyperpolymath/cicd-suite/actions/formatting-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Accreditations & Badges Gate
-        uses: hyperpolymath/cicd-suite/actions/badges-check@main
+        uses: hyperpolymath/cicd-suite/actions/badges-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Metrics Extraction Gate
-        uses: hyperpolymath/cicd-suite/actions/metrics-check@main
+        uses: hyperpolymath/cicd-suite/actions/metrics-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Linguist & Banned Languages Gate
-        uses: hyperpolymath/cicd-suite/actions/linguist-check@main
+        uses: hyperpolymath/cicd-suite/actions/linguist-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Test & Benchmarks Dashboard Gate
-        uses: hyperpolymath/cicd-suite/actions/tests-benches-check@main
+        uses: hyperpolymath/cicd-suite/actions/tests-benches-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Hosting & Site Status Gate
-        uses: hyperpolymath/cicd-suite/actions/hosting-check@main
+        uses: hyperpolymath/cicd-suite/actions/hosting-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Git-Sea Analytics Gate
-        uses: hyperpolymath/cicd-suite/actions/gitsea-check@main
+        uses: hyperpolymath/cicd-suite/actions/gitsea-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Trust & Humans Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/trust-humans-check@main
+        uses: hyperpolymath/cicd-suite/actions/trust-humans-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Are We UnAPI Gate (Secret Scanning)
-        uses: hyperpolymath/cicd-suite/actions/secrets-check@main
+        uses: hyperpolymath/cicd-suite/actions/secrets-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
         
       - name: Reasonably Good Token Validation Gate
-        uses: hyperpolymath/cicd-suite/actions/vaulted-tokens-check@main
+        uses: hyperpolymath/cicd-suite/actions/vaulted-tokens-check@6cb08dde98b70d20ad2d506e77dd6a517503eb08
