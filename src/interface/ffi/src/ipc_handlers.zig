@@ -145,28 +145,28 @@ fn shellExecHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c)
 
     const token: u64 = resolveOpsmToken(user_data);
     if (token == 0 or gossamer_cap_check(token) != 0 or gossamer_cap_resource_kind(token) != 2) {
-        return @ptrCast(@constCast("{\"error\":\"capability denied\"}"));
+        return "{\"error\":\"capability denied\"}";
     }
 
     // Minimal JSON parsing: extract "cmd" field
     const cmd_str = extractSimpleJsonField(payload_slice, "cmd") orelse {
-        return @ptrCast(@constCast("{\"error\":\"missing cmd field\"}"));
+        return "{\"error\":\"missing cmd field\"}";
     };
     if (!isSafeOpsmToken(cmd_str) or !isAllowedOpsmCommand(cmd_str)) {
-        return @ptrCast(@constCast("{\"error\":\"invalid cmd field\"}"));
+        return "{\"error\":\"invalid cmd field\"}";
     }
 
     const tool_str = extractSimpleJsonField(payload_slice, "tool");
     if (tool_str) |t| {
         if (!isSafeOpsmToken(t)) {
-            return @ptrCast(@constCast("{\"error\":\"invalid tool field\"}"));
+            return "{\"error\":\"invalid tool field\"}";
         }
     }
 
     const version_str = extractSimpleJsonField(payload_slice, "version");
     if (version_str) |v| {
         if (!isSafeOpsmToken(v)) {
-            return @ptrCast(@constCast("{\"error\":\"invalid version field\"}"));
+            return "{\"error\":\"invalid version field\"}";
         }
     }
 
@@ -190,7 +190,7 @@ fn shellExecHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c)
         .allocator = allocator,
         .argv = argv_buf[0..argc],
     }) catch {
-        return @ptrCast(@constCast("{\"error\":\"exec failed\"}"));
+        return "{\"error\":\"exec failed\"}";
     };
     defer allocator.free(result.stderr);
 
@@ -285,50 +285,50 @@ fn extractSimpleJsonField(json: []const u8, key: []const u8) ?[]const u8 {
 /// Returns a static string for success, or a JSON error for failure.
 fn windowResultJson(rc: c_int) [*:0]const u8 {
     return if (rc == 0)
-        @ptrCast(@constCast("{\"ok\":true}"))
+        "{\"ok\":true}"
     else
-        @ptrCast(@constCast("{\"ok\":false,\"error\":\"window operation failed\"}"));
+        "{\"ok\":false,\"error\":\"window operation failed\"}";
 }
 
 /// IPC handler: minimize the window.
 /// JS: gossamer.window_minimize()
 fn windowMinimizeHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_minimize(handle));
 }
 
 /// IPC handler: maximize the window.
 /// JS: gossamer.window_maximize()
 fn windowMaximizeHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_maximize(handle));
 }
 
 /// IPC handler: restore the window from minimized/maximized state.
 /// JS: gossamer.window_restore()
 fn windowRestoreHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_restore(handle));
 }
 
 /// IPC handler: show a hidden window.
 /// JS: gossamer.window_show()
 fn windowShowHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_show(handle));
 }
 
 /// IPC handler: hide the window (remains in taskbar/dock).
 /// JS: gossamer.window_hide()
 fn windowHideHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_hide(handle));
 }
 
 /// IPC handler: request window close.
 /// JS: gossamer.window_close()
 fn windowCloseHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_request_close(handle));
 }
 
@@ -336,21 +336,21 @@ fn windowCloseHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:
 /// JS: gossamer.window_resize({width: 1024, height: 768})
 /// Payload: {"width":"1024","height":"768"}
 fn windowResizeHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
 
     const width_str = extractSimpleJsonField(payload_slice, "width") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing width\"}"));
+        return "{\"ok\":false,\"error\":\"missing width\"}";
     };
     const height_str = extractSimpleJsonField(payload_slice, "height") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing height\"}"));
+        return "{\"ok\":false,\"error\":\"missing height\"}";
     };
 
     const width = std.fmt.parseInt(u32, width_str, 10) catch {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid width\"}"));
+        return "{\"ok\":false,\"error\":\"invalid width\"}";
     };
     const height = std.fmt.parseInt(u32, height_str, 10) catch {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid height\"}"));
+        return "{\"ok\":false,\"error\":\"invalid height\"}";
     };
 
     return windowResultJson(gossamer_resize(handle, width, height));
@@ -360,17 +360,17 @@ fn windowResizeHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(
 /// JS: gossamer.window_set_title({title: "New Title"})
 /// Payload: {"title":"New Title"}
 fn windowSetTitleHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
 
     const title = extractSimpleJsonField(payload_slice, "title") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing title\"}"));
+        return "{\"ok\":false,\"error\":\"missing title\"}";
     };
 
     // Build a null-terminated title string on the stack
     var title_buf: [512]u8 = undefined;
     if (title.len >= title_buf.len) {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"title too long\"}"));
+        return "{\"ok\":false,\"error\":\"title too long\"}";
     }
     @memcpy(title_buf[0..title.len], title);
     title_buf[title.len] = 0;
@@ -387,11 +387,11 @@ fn windowSetTitleHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callcon
 /// JS: gossamer.window_guard_set({mode: "locked"})
 /// Modes: "free" (0), "locked" (1), "read_only" (2)
 fn windowGuardSetHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
 
     const mode_str = extractSimpleJsonField(payload_slice, "mode") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing mode\"}"));
+        return "{\"ok\":false,\"error\":\"missing mode\"}";
     };
 
     var mode: c_int = 0;
@@ -402,7 +402,7 @@ fn windowGuardSetHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callcon
     } else if (std.mem.eql(u8, mode_str, "read_only")) {
         mode = 2;
     } else {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid mode (use free/locked/read_only)\"}"));
+        return "{\"ok\":false,\"error\":\"invalid mode (use free/locked/read_only)\"}";
     }
 
     return windowResultJson(gossamer_guard_set(handle, mode));
@@ -411,13 +411,13 @@ fn windowGuardSetHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callcon
 /// IPC handler: get the current guard mode.
 /// JS: gossamer.window_guard_get()
 fn windowGuardGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const mode = gossamer_guard_get(handle);
     return switch (mode) {
-        0 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"free\"}")),
-        1 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"locked\"}")),
-        2 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"read_only\"}")),
-        else => @ptrCast(@constCast("{\"ok\":false,\"error\":\"unknown mode\"}")),
+        0 => "{\"ok\":true,\"mode\":\"free\"}",
+        1 => "{\"ok\":true,\"mode\":\"locked\"}",
+        2 => "{\"ok\":true,\"mode\":\"read_only\"}",
+        else => "{\"ok\":false,\"error\":\"unknown mode\"}",
     };
 }
 
@@ -428,14 +428,14 @@ fn windowGuardGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) 
 /// IPC handler: raise window to front.
 /// JS: gossamer.window_raise()
 fn windowRaiseHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_raise(handle));
 }
 
 /// IPC handler: lower window to back.
 /// JS: gossamer.window_lower()
 fn windowLowerHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_lower(handle));
 }
 
@@ -464,11 +464,11 @@ fn groupCreateHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]
 
     const gid = gossamer_group_create(label_z);
     if (gid == 0) {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"group limit reached\"}"));
+        return "{\"ok\":false,\"error\":\"group limit reached\"}";
     }
 
     // Return the group ID in the response (using thread-local buffer to avoid leak)
-    const resp = std.fmt.bufPrint(group_resp_buf[0 .. group_resp_buf.len - 1], "{{\"ok\":true,\"group_id\":{d}}}", .{gid}) catch return @ptrCast(@constCast("{\"ok\":false}"));
+    const resp = std.fmt.bufPrint(group_resp_buf[0 .. group_resp_buf.len - 1], "{{\"ok\":true,\"group_id\":{d}}}", .{gid}) catch return "{\"ok\":false}";
     group_resp_buf[resp.len] = 0;
     return group_resp_buf[0..resp.len :0];
 }
@@ -479,13 +479,13 @@ fn groupJoinHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c)
     _ = user_data;
     const payload_slice = std.mem.span(payload);
     const gid_str = extractSimpleJsonField(payload_slice, "group_id") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing group_id\"}"));
+        return "{\"ok\":false,\"error\":\"missing group_id\"}";
     };
     const wid_str = extractSimpleJsonField(payload_slice, "window_id") orelse {
-        return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing window_id\"}"));
+        return "{\"ok\":false,\"error\":\"missing window_id\"}";
     };
-    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid group_id\"}"));
-    const wid = std.fmt.parseInt(u32, wid_str, 10) catch return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid window_id\"}"));
+    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return "{\"ok\":false,\"error\":\"invalid group_id\"}";
+    const wid = std.fmt.parseInt(u32, wid_str, 10) catch return "{\"ok\":false,\"error\":\"invalid window_id\"}";
     return windowResultJson(gossamer_group_add(gid, wid));
 }
 
@@ -493,10 +493,10 @@ fn groupJoinHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c)
 /// JS: gossamer.group_leave({group_id: 1, window_id: 1})
 fn groupLeaveHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]const u8 {
     const payload_slice = std.mem.span(payload);
-    const gid_str = extractSimpleJsonField(payload_slice, "group_id") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing group_id\"}"));
-    const wid_str = extractSimpleJsonField(payload_slice, "window_id") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing window_id\"}"));
-    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid group_id\"}"));
-    const wid = std.fmt.parseInt(u32, wid_str, 10) catch return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid window_id\"}"));
+    const gid_str = extractSimpleJsonField(payload_slice, "group_id") orelse return "{\"ok\":false,\"error\":\"missing group_id\"}";
+    const wid_str = extractSimpleJsonField(payload_slice, "window_id") orelse return "{\"ok\":false,\"error\":\"missing window_id\"}";
+    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return "{\"ok\":false,\"error\":\"invalid group_id\"}";
+    const wid = std.fmt.parseInt(u32, wid_str, 10) catch return "{\"ok\":false,\"error\":\"invalid window_id\"}";
     return windowResultJson(gossamer_group_remove(gid, wid));
 }
 
@@ -505,9 +505,9 @@ fn groupLeaveHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]c
 /// ops: minimize(0), maximize(1), restore(2), show(3), hide(4), close(5)
 fn groupApplyHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]const u8 {
     const payload_slice = std.mem.span(payload);
-    const gid_str = extractSimpleJsonField(payload_slice, "group_id") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing group_id\"}"));
-    const op_str = extractSimpleJsonField(payload_slice, "op") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing op\"}"));
-    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid group_id\"}"));
+    const gid_str = extractSimpleJsonField(payload_slice, "group_id") orelse return "{\"ok\":false,\"error\":\"missing group_id\"}";
+    const op_str = extractSimpleJsonField(payload_slice, "op") orelse return "{\"ok\":false,\"error\":\"missing op\"}";
+    const gid = std.fmt.parseInt(u32, gid_str, 10) catch return "{\"ok\":false,\"error\":\"invalid group_id\"}";
 
     var op: u32 = 0;
     if (std.mem.eql(u8, op_str, "minimize")) { op = 0; }
@@ -516,7 +516,7 @@ fn groupApplyHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]c
     else if (std.mem.eql(u8, op_str, "show")) { op = 3; }
     else if (std.mem.eql(u8, op_str, "hide")) { op = 4; }
     else if (std.mem.eql(u8, op_str, "close")) { op = 5; }
-    else { return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid op\"}")); }
+    else { return "{\"ok\":false,\"error\":\"invalid op\"}"; }
 
     return windowResultJson(gossamer_group_apply(gid, op));
 }
@@ -529,22 +529,22 @@ fn groupApplyHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]c
 /// JS: gossamer.broadcast({event: "data_updated", payload: {...}})
 fn broadcastHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]const u8 {
     const payload_slice = std.mem.span(payload);
-    const event = extractSimpleJsonField(payload_slice, "event") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing event\"}"));
+    const event = extractSimpleJsonField(payload_slice, "event") orelse return "{\"ok\":false,\"error\":\"missing event\"}";
     const data = extractSimpleJsonField(payload_slice, "payload") orelse "{}";
 
     var event_buf: [256]u8 = undefined;
-    if (event.len >= event_buf.len) return @ptrCast(@constCast("{\"ok\":false,\"error\":\"event name too long\"}"));
+    if (event.len >= event_buf.len) return "{\"ok\":false,\"error\":\"event name too long\"}";
     @memcpy(event_buf[0..event.len], event);
     event_buf[event.len] = 0;
 
     var data_buf: [2048]u8 = undefined;
-    if (data.len >= data_buf.len) return @ptrCast(@constCast("{\"ok\":false,\"error\":\"payload too large\"}"));
+    if (data.len >= data_buf.len) return "{\"ok\":false,\"error\":\"payload too large\"}";
     @memcpy(data_buf[0..data.len], data);
     data_buf[data.len] = 0;
 
     const count = gossamer_broadcast(event_buf[0..event.len :0], data_buf[0..data.len :0]);
     _ = count;
-    return @ptrCast(@constCast("{\"ok\":true}"));
+    return "{\"ok\":true}";
 }
 
 /// IPC handler: auto-arrange all windows.
@@ -552,7 +552,7 @@ fn broadcastHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]co
 /// strategies: tile_horizontal(0), tile_vertical(1), cascade(2), grid(3)
 fn arrangeHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]const u8 {
     const payload_slice = std.mem.span(payload);
-    const strat = extractSimpleJsonField(payload_slice, "strategy") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing strategy\"}"));
+    const strat = extractSimpleJsonField(payload_slice, "strategy") orelse return "{\"ok\":false,\"error\":\"missing strategy\"}";
 
     var s: u32 = 3; // default grid
     if (std.mem.eql(u8, strat, "tile_horizontal")) { s = 0; }
@@ -571,9 +571,9 @@ fn arrangeHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]cons
 /// JS: gossamer.transmute({mode: "tui"})
 /// Modes: gui(0), tui(1), cli(2), terminal_export(3), panll_attach(4), panll_detach(5)
 fn transmuteHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
-    const mode_str = extractSimpleJsonField(payload_slice, "mode") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing mode\"}"));
+    const mode_str = extractSimpleJsonField(payload_slice, "mode") orelse return "{\"ok\":false,\"error\":\"missing mode\"}";
 
     var mode: c_int = 0;
     if (std.mem.eql(u8, mode_str, "gui")) { mode = 0; }
@@ -582,7 +582,7 @@ fn transmuteHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c)
     else if (std.mem.eql(u8, mode_str, "terminal_export")) { mode = 3; }
     else if (std.mem.eql(u8, mode_str, "panll_attach")) { mode = 4; }
     else if (std.mem.eql(u8, mode_str, "panll_detach")) { mode = 5; }
-    else { return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid mode\"}")); }
+    else { return "{\"ok\":false,\"error\":\"invalid mode\"}"; }
 
     const rc = gossamer_transmute(handle, mode);
     if (rc != 0) {
@@ -607,16 +607,16 @@ threadlocal var transmute_json_buf: [192]u8 = undefined;
 
 /// IPC handler: get current transmute mode.
 fn transmuteGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const mode = gossamer_transmute_get(handle);
     return switch (mode) {
-        0 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"gui\"}")),
-        1 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"tui\"}")),
-        2 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"cli\"}")),
-        3 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"terminal_export\"}")),
-        4 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"panll_attach\"}")),
-        5 => @ptrCast(@constCast("{\"ok\":true,\"mode\":\"panll_detach\"}")),
-        else => @ptrCast(@constCast("{\"ok\":false,\"error\":\"unknown\"}")),
+        0 => "{\"ok\":true,\"mode\":\"gui\"}",
+        1 => "{\"ok\":true,\"mode\":\"tui\"}",
+        2 => "{\"ok\":true,\"mode\":\"cli\"}",
+        3 => "{\"ok\":true,\"mode\":\"terminal_export\"}",
+        4 => "{\"ok\":true,\"mode\":\"panll_attach\"}",
+        5 => "{\"ok\":true,\"mode\":\"panll_detach\"}",
+        else => "{\"ok\":false,\"error\":\"unknown\"}",
     };
 }
 
@@ -627,9 +627,9 @@ fn transmuteGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*
 /// IPC handler: set activity level.
 /// JS: gossamer.activity_set({level: "paused"})
 fn activitySetHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
-    const level_str = extractSimpleJsonField(payload_slice, "level") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing level\"}"));
+    const level_str = extractSimpleJsonField(payload_slice, "level") orelse return "{\"ok\":false,\"error\":\"missing level\"}";
 
     var level: c_int = 4;
     if (std.mem.eql(u8, level_str, "paused")) { level = 0; }
@@ -637,22 +637,22 @@ fn activitySetHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.
     else if (std.mem.eql(u8, level_str, "mid")) { level = 2; }
     else if (std.mem.eql(u8, level_str, "high")) { level = 3; }
     else if (std.mem.eql(u8, level_str, "realtime")) { level = 4; }
-    else { return @ptrCast(@constCast("{\"ok\":false,\"error\":\"invalid level\"}")); }
+    else { return "{\"ok\":false,\"error\":\"invalid level\"}"; }
 
     return windowResultJson(gossamer_activity_set(handle, level));
 }
 
 /// IPC handler: get activity level.
 fn activityGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const level = gossamer_activity_get(handle);
     return switch (level) {
-        0 => @ptrCast(@constCast("{\"ok\":true,\"level\":\"paused\"}")),
-        1 => @ptrCast(@constCast("{\"ok\":true,\"level\":\"low\"}")),
-        2 => @ptrCast(@constCast("{\"ok\":true,\"level\":\"mid\"}")),
-        3 => @ptrCast(@constCast("{\"ok\":true,\"level\":\"high\"}")),
-        4 => @ptrCast(@constCast("{\"ok\":true,\"level\":\"realtime\"}")),
-        else => @ptrCast(@constCast("{\"ok\":false,\"error\":\"unknown\"}")),
+        0 => "{\"ok\":true,\"level\":\"paused\"}",
+        1 => "{\"ok\":true,\"level\":\"low\"}",
+        2 => "{\"ok\":true,\"level\":\"mid\"}",
+        3 => "{\"ok\":true,\"level\":\"high\"}",
+        4 => "{\"ok\":true,\"level\":\"realtime\"}",
+        else => "{\"ok\":false,\"error\":\"unknown\"}",
     };
 }
 
@@ -661,17 +661,17 @@ fn activityGetHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:
 //==============================================================================
 
 fn debugOpenHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_debug_open(handle));
 }
 
 fn debugCloseHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_debug_close(handle));
 }
 
 fn debugToggleHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_debug_toggle(handle));
 }
 
@@ -682,9 +682,9 @@ fn debugToggleHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:
 /// IPC handler: dock a groove service panel.
 /// JS: gossamer.groove_dock({url: "http://localhost:6473/.well-known/groove", width: 350})
 fn grooveDockHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     const payload_slice = std.mem.span(payload);
-    const url = extractSimpleJsonField(payload_slice, "url") orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"missing url\"}"));
+    const url = extractSimpleJsonField(payload_slice, "url") orelse return "{\"ok\":false,\"error\":\"missing url\"}";
     const width_str = extractSimpleJsonField(payload_slice, "width");
     var width: u32 = 300;
     if (width_str) |ws| {
@@ -692,7 +692,7 @@ fn grooveDockHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c
     }
 
     var url_buf: [512]u8 = undefined;
-    if (url.len >= url_buf.len) return @ptrCast(@constCast("{\"ok\":false,\"error\":\"url too long\"}"));
+    if (url.len >= url_buf.len) return "{\"ok\":false,\"error\":\"url too long\"}";
     @memcpy(url_buf[0..url.len], url);
     url_buf[url.len] = 0;
 
@@ -702,7 +702,7 @@ fn grooveDockHandler(payload: [*:0]const u8, user_data: ?*anyopaque) callconv(.c
 /// IPC handler: undock the groove panel.
 /// JS: gossamer.groove_undock()
 fn grooveUndockHandler(_: [*:0]const u8, user_data: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const handle = @intFromPtr(user_data orelse return @ptrCast(@constCast("{\"ok\":false,\"error\":\"no handle\"}")));
+    const handle = @intFromPtr(user_data orelse return "{\"ok\":false,\"error\":\"no handle\"}");
     return windowResultJson(gossamer_groove_undock(handle));
 }
 
@@ -817,7 +817,7 @@ pub export fn gossamer_channel_authorize_opsm(channel: u64, shell_token: u64) ca
     }
 
     const sp = slot_ptr orelse return -99;
-    const rc = gossamer_channel_bind_async(channel, "opsm_runtime", &shellExecHandler, @ptrCast(sp));
+    const rc = gossamer_channel_bind_async(channel, "opsm_runtime", &shellExecHandler, sp);
     if (rc != 0) {
         clearOpsmSlotForChannel(channel);
     }
@@ -846,7 +846,7 @@ test "resolveOpsmToken preserves full 64-bit odd capability id in slot and clear
             .shell_token = synthetic_odd_cap_id,
         };
     }
-    const slot_ud: ?*anyopaque = @ptrCast(&opsm_slots[0]);
+    const slot_ud: ?*anyopaque = &opsm_slots[0];
     try std.testing.expectEqual(synthetic_odd_cap_id, resolveOpsmToken(slot_ud));
 
     clearOpsmSlotForChannel(channel);
