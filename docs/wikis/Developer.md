@@ -36,7 +36,7 @@ The Zig export surface is the **single source of truth** for the C ABI (`gossame
 
 Three independent toolchains. `just` wraps the raw commands; the raw form is shown so you know what runs.
 
-**1 — Zig FFI (the native library).** Requires exactly Zig 0.15.2 and the platform webview dev headers (on Fedora: `gtk3-devel webkit2gtk4.1-devel`). The Rust binding enforces this exact compiler for source builds; see `bindings/rust/README.adoc` for its prebuilt-library escape hatch.
+**1 — Zig FFI (the native library).** Requires exactly Zig 0.15.2 and the platform webview dev headers (on Fedora: `gtk3-devel webkit2gtk4.1-devel`); on Debian/Ubuntu: `libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config`). The Rust binding enforces this exact compiler for source builds; see `bindings/rust/README.adoc` for its prebuilt-library escape hatch.
 
 ```bash
 cd src/interface/ffi && zig build      # libgossamer.so + libgossamer.a   (just build-ffi)
@@ -81,11 +81,13 @@ Every module is `%default total` with **zero `believe_me` and zero axioms**. No 
 
 ## Tests
 
-192 integration tests exercise the FFI, async IPC, the capability registry, CSP enforcement, and the webview lifecycle:
+Tests exercise the FFI, async IPC, the capability registry, CSP enforcement, and the webview lifecycle:
 
 ```bash
 cd src/interface/ffi && zig build test
 ```
+
+Measured on `main` (2026-12-08): `zig build test` reports **120 passed**. Zig analyses code lazily, so a Linux build never checks the macOS/Windows/iOS/Android branches; when changing pointer casts there, a passing suite proves nothing — see `docs/handover/2026-12-08.md` for the probe technique.
 
 ## Bindings
 
