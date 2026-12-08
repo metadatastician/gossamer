@@ -441,12 +441,18 @@ pub fn main() !u8 {
         return 1;
     }
 
-    var results_buf: [4]c.wasmtime_val_t = undefined;
+    // Wasmtime needs the exact result count, including zero for void main.
+    const main_type = c.wasmtime_func_type(ctx, &main_export.of.func) orelse return error.OutOfMemory;
+    defer c.wasm_functype_delete(main_type);
+    const result_count = c.wasm_functype_results(main_type).*.size;
+    const results = try allocator.alloc(c.wasmtime_val_t, result_count);
+    defer allocator.free(results);
     if (reportError(
         "wasmtime_func_call",
-        c.wasmtime_func_call(ctx, &main_export.of.func, null, 0, &results_buf, results_buf.len, &trap),
+        c.wasmtime_func_call(ctx, &main_export.of.func, null, 0, results.ptr, results.len, &trap),
     ) != 0) return 1;
     if (reportTrap("main", trap) != 0) return 1;
+    for (results) |*result| c.wasmtime_val_unroot(result);
 
     return 0;
 }

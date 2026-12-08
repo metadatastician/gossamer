@@ -71,6 +71,14 @@ The leading `3` is `print_i32(argv_count())`; the three concatenated
 words come from looping over argv and calling `print_string` once per
 argument (no newline separation — the hello-world doesn't bother).
 
+To check the result counts of the compiled CLI and fixture modules, run from
+`cli/launcher` after building, with WABT's `wat2wasm` on PATH:
+
+[source,sh]
+----
+bash tests/main-results.sh ./zig-out/bin/gossamer-launcher ./zig-out/share/gossamer/cli.wasm
+----
+
 == What the launcher provides
 
 [cols="1m,2,2"]
