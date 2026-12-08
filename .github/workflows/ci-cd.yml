@@ -220,10 +220,10 @@ jobs:
       - name: Exercise the installed Debian desktop runner
         run: |
           sudo dpkg -i dist/linux/*.deb
-          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
           cd /usr/share/gossamer/examples/window-controls
           test -r index.html
           gossamer-desktop info | grep -F "Window Controls Demo"
+          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
           sudo dpkg --purge gossamer
           test ! -e /usr/bin/gossamer-desktop
 
