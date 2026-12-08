@@ -15,11 +15,12 @@ install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib" \
   "$stage/usr/share/gossamer" "$stage/usr/include/gossamer"
 sed -e '/^#/d' -e '/./,$!d' -e "s/^Architecture:.*/Architecture: $arch/" \
   packaging/debian/control > "$stage/DEBIAN/control"
+install -m 0755 packaging/debian/gossamer.sh "$stage/usr/bin/gossamer"
 install -m 0755 cli/launcher/zig-out/bin/gossamer-launcher \
-  "$stage/usr/bin/gossamer"
+  "$stage/usr/bin/gossamer-launcher"
 install -m 0755 cli/zig-out/bin/gossamer "$stage/usr/bin/gossamer-desktop"
 # Both executables must resolve their library from the installation.
-patchelf --remove-rpath "$stage/usr/bin/gossamer"
+patchelf --remove-rpath "$stage/usr/bin/gossamer-launcher"
 patchelf --remove-rpath "$stage/usr/bin/gossamer-desktop"
 # Keep the runtime SONAME and the development linker name owned by dpkg.
 cp -a src/interface/ffi/zig-out/lib/libgossamer.so* "$stage/usr/lib/"
