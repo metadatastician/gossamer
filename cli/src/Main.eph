@@ -9,8 +9,8 @@
 // matching against argv[0] (argv visible to the guest, after the
 // launcher trims its own binary and the wasm path).
 //
-// The subcommand bodies still print status integers rather than
-// actually opening webviews — that's #42 (Phase 14b body port).
+// Run opens the current desktop project. The other subcommands report
+// their dispatch and capability diagnostics.
 //
 // The previous "gossamer_run blocks the wasm thread" question is
 // resolved: launcher + bridges are already the correct integration.
@@ -40,6 +40,8 @@ extern "env" {
   fn say_string(s: String): Unit
 
   // argv
+  fn cli_run_project(): Unit
+  fn cli_dispatch_failed(): Unit
   fn argv_count(): I32
   fn argv_eq_string(idx: I32, literal: String): I32
 
@@ -93,27 +95,6 @@ fn dispatchCode(s: Subcommand): I32 =
     | Unknown => 900
   end
 
-// ── Per-subcommand banner (calls into launcher's say_string) ─────────────
-//
-// Subcommand bodies are still stubs at this stage — they print a
-// recognisable banner so a script harness can confirm dispatch reached
-// the right arm. Real cmdDev / cmdBuild / cmdRun bodies follow once
-// the gossamer_create_ex / gossamer_run integration with the wasm
-// event-loop story is settled.
-
-fn announce(s: Subcommand): Unit =
-  match s of
-    | NoArg   => say_string("gossamer: no subcommand (run `gossamer info` for help)")
-    | Version => say_string("gossamer version (typed-wasm guest)")
-    | Info    => say_string("gossamer info: typed-wasm guest reporting in")
-    | Dev     => say_string("gossamer dev: would start webview + watcher (stub)")
-    | Build   => say_string("gossamer build: would run beforeBuildCommand (stub)")
-    | Run     => say_string("gossamer run: would load built frontend in webview (stub)")
-    | Bundle  => say_string("gossamer bundle: would assemble deb package (stub)")
-    | Init    => say_string("gossamer init: would create gossamer.conf.json (stub)")
-    | Unknown => say_string("gossamer: unknown subcommand")
-  end
-
 // ── Liveness signals ─────────────────────────────────────────────────────
 
 fn grooveCount(): I32 = gossamer_groove_discover()
@@ -141,7 +122,24 @@ fn statusCode(s: Subcommand): I32 =
 
 // ── Entry point ──────────────────────────────────────────────────────────
 
+fn report(s: Subcommand, message: String): Unit =
+  let _ : Unit = say_string(message)
+  print_i32(statusCode(s))
+
+fn usageError(s: Subcommand, message: String): Unit =
+  let _ : Unit = report(s, message)
+  cli_dispatch_failed()
+
 fn main(): Unit =
   let s : Subcommand = classify()
-  let _ : Unit = announce(s)
-  print_i32(statusCode(s))
+  match s of
+    | NoArg   => usageError(s, "gossamer: no subcommand (run `gossamer info` for help)")
+    | Version => report(s, "gossamer version (typed-wasm guest)")
+    | Info    => report(s, "gossamer info: typed-wasm guest reporting in")
+    | Dev     => report(s, "gossamer dev: would start webview + watcher (stub)")
+    | Build   => report(s, "gossamer build: would run beforeBuildCommand (stub)")
+    | Run     => cli_run_project()
+    | Bundle  => report(s, "gossamer bundle: would assemble deb package (stub)")
+    | Init    => report(s, "gossamer init: would create gossamer.conf.json (stub)")
+    | Unknown => usageError(s, "gossamer: unknown subcommand")
+  end
