@@ -13,6 +13,11 @@ typed IPC protocol, and linear capability tokens.
 operational. macOS (WKWebView/Cocoa) with full IPC. Windows (WebView2/COM) with
 async COM callback chain. Platform detection query API.
 
+**Post-v0.3.1 hygiene (Dec 2026)** — The Zig build was restored on `main`; `serde_json` was bumped for
+RUSTSEC-2026-0649/-0650; the `cicd-suite` actions were SHA-pinned; 113 redundant pointer casts were removed;
+the game-server bridge now fails loudly on bad input. Open: the Hypatia / panic-attack classification registry
+(see `docs/handover/2026-12-08.md`) and issues #200, #164, #163.
+
 == Phase 1 — Foundation (v0.1.x) ✓
 
 Linux-only, proving the core architecture works end-to-end.
