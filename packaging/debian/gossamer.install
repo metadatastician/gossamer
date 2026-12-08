@@ -4,7 +4,8 @@
 # Debian .install file — maps build artefacts to package destinations.
 # Format: <source path>  <destination directory (relative to package root)>
 
-src/interface/ffi/zig-out/lib/libgossamer.so  usr/lib/
-cli/launcher/zig-out/bin/gossamer-launcher  usr/bin/
+src/interface/ffi/zig-out/lib/libgossamer.so*  usr/lib/
 cli/launcher/zig-out/share/gossamer/cli.wasm  usr/share/gossamer/
 generated/abi/gossamer.h  usr/include/gossamer/
+examples/hello/index.html  usr/share/gossamer/examples/hello/
+examples/hello/gossamer.conf.json  usr/share/gossamer/examples/hello/
