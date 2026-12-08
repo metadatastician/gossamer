@@ -725,6 +725,20 @@ fn cmdInit() !void {
 // Entry point
 //==============================================================================
 
+fn readProjectConfig(allocator: std.mem.Allocator) ![]u8 {
+    return fs.cwd().readFileAlloc(allocator, "gossamer.conf.json", 256 * 1024) catch |e| {
+        err("\n  \x1b[31m✗\x1b[0m gossamer.conf.json not found\n  \x1b[2mRun 'gossamer init' to create one.\x1b[0m\n\n", .{});
+        return e;
+    };
+}
+
+/// Run the desktop project in the current directory from either CLI entry point.
+pub fn runProject(allocator: std.mem.Allocator) !void {
+    const config_data = try readProjectConfig(allocator);
+    defer allocator.free(config_data);
+    try cmdRun(allocator, parseConfig(config_data));
+}
+
 pub fn main() !void {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer _ = gpa.deinit();
@@ -766,11 +780,12 @@ pub fn main() !void {
         return;
     }
 
+    if (std.mem.eql(u8, command, "run")) {
+        return runProject(allocator);
+    }
+
     // All other commands need gossamer.conf.json
-    const config_data = fs.cwd().readFileAlloc(allocator, "gossamer.conf.json", 256 * 1024) catch {
-        err("\n  \x1b[31m✗\x1b[0m gossamer.conf.json not found\n  \x1b[2mRun 'gossamer init' to create one.\x1b[0m\n\n", .{});
-        std.process.exit(1);
-    };
+    const config_data = readProjectConfig(allocator) catch std.process.exit(1);
     defer allocator.free(config_data);
 
     const config = parseConfig(config_data);
@@ -781,8 +796,6 @@ pub fn main() !void {
         try cmdBuild(allocator, config);
     } else if (std.mem.eql(u8, command, "bundle")) {
         try cmdBundle(allocator, config, config_data);
-    } else if (std.mem.eql(u8, command, "run")) {
-        try cmdRun(allocator, config);
     } else if (std.mem.eql(u8, command, "info")) {
         cmdInfo(config);
     } else {

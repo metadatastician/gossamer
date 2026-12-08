@@ -95,6 +95,8 @@ artifact.
 ```bash
 # Dependencies (Fedora)
 sudo dnf install gtk3-devel webkit2gtk4.1-devel
+# Dependencies (Debian/Ubuntu, checked on 24.04)
+sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
 # Install Zig 0.15.2 from https://ziglang.org/download/
 
 # Build the native library

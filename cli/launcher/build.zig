@@ -39,6 +39,12 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    exe_module.addImport("desktop_cli", b.createModule(.{
+        .root_source_file = b.path("../src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
+
     // libwasmtime ships as a shared library at /usr/local/lib by default
     // when installed from the c-api release tarball. addIncludePath is
     // not strictly needed because /usr/local/include is on Zig's default
@@ -65,6 +71,9 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "gossamer-launcher",
+        // Zig 0.15.2's x86 Debug linker leaves Wasmtime's archive symbols unresolved.
+        .use_llvm = if (optimize == .Debug and target.result.cpu.arch == .x86_64 and
+            target.result.os.tag == .linux and target.result.abi == .gnu) true else null,
         .root_module = exe_module,
     });
 

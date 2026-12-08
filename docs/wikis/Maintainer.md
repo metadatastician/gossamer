@@ -77,6 +77,9 @@ Deployment defaults to **guix** (`META.a2ml` `package-manager`), with nix as the
 
 - Keep every GitHub Action **SHA-pinned**; do not remove a workflow without recorded approval (`MUST.contractile`).
 - Required gates stay green: **Ephapax Linearity Gate** (`just eph-check` — proves that leaking a `let!` handle is a compile error), **ABI Typecheck Gate + ABI↔FFI cleave** (`just abi-check`, idris2 0.8.0), plus licence-consistency, trusted-base, dogfood-gate, and Hypatia.
+- `main-estate-audit.yml` calls `cicd-suite` actions pinned to a commit SHA, recorded in `actions.lock`; bump both together and run `bash scripts/check-lock-sync.sh`.
+- `panic-attack` (pinned in `hypatia-scan.yml`) only reads `audits/assail-classifications.a2ml`, which no longer exists, so the audited classifications are inert until the pin or registry format is updated — an open owner decision (`docs/handover/2026-12-08.md`).
+- The `RustSec locked dependencies` job runs `cargo audit --file bindings/rust/Cargo.lock`; new advisories turn it red on `main` without any code change.
 - `Gossamer.ABI.ForeignGen` is **generated** — after any Zig FFI export change, run `just abi-gen` and commit; the cleave gate fails on a stale mirror (it mirrors 100% of the `gossamer_*` C surface, so the typechecked ABI cannot drift from the FFI).
 
 ## Ownership & security

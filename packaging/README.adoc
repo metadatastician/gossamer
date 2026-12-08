@@ -10,14 +10,16 @@ package in `dist/linux/`. Install `patchelf` alongside the Zig, GTK/WebKit,
 Ephapax and static Wasmtime build dependencies used by the Linux packaging job.
 Install the resulting package with `sudo apt install ./dist/linux/gossamer_0.3.0_amd64.deb`.
 
-From a graphical session, launch the bundled Window Controls project:
+From a graphical session, launch the bundled Hello project:
 
 [source,sh]
 ----
-cd /usr/share/gossamer/examples/window-controls
-gossamer-desktop run
+cd /usr/share/gossamer/examples/hello
+gossamer run
 ----
 
 Use the same command in a project containing `gossamer.conf.json` and built
-frontend assets. The `gossamer` command runs the typed-Wasm CLI.
+frontend assets. Debian routes `gossamer run` to the native desktop runner.
+Other commands, explicit `.wasm` paths and the `GOSSAMER_WASM` override
+use the typed-Wasm launcher.
 Remove the package and its bundled example with `sudo apt purge gossamer`.

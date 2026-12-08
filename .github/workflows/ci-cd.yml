@@ -183,7 +183,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install packaging tools
-        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf
+        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth openbox wmctrl xdotool dbus-x11
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
@@ -198,9 +198,8 @@ jobs:
       - name: Build pinned Ephapax compiler
         id: ephapax
         env:
-          # Includes the validator-backed extern Unit/local-width repairs;
-          # verified locally against this repository's real Main.eph.
-          EPHAPAX_REF: 82d709991328a7bd2b0775f01e7d3e3259fdd2d3
+          # Initialize the guest heap above its static CLI command strings.
+          EPHAPAX_REF: df6883ec5cf0bf0550f4d80283dc8dcca58dc20f
         run: |
           src="$RUNNER_TEMP/ephapax"
           git init "$src"
@@ -221,9 +220,11 @@ jobs:
       - name: Exercise the installed Debian desktop runner
         run: |
           sudo dpkg -i dist/linux/*.deb
+          xvfb-run -a dbus-run-session -- bash scripts/tests/debian-run.sh
           cd /usr/share/gossamer/examples/window-controls
           test -r index.html
           gossamer-desktop info | grep -F "Window Controls Demo"
+          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
           sudo dpkg --purge gossamer
           test ! -e /usr/bin/gossamer-desktop
 
