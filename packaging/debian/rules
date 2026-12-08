@@ -12,20 +12,23 @@
 # Override the build step to use the project's justfile rather than
 # the default dh_auto_build heuristic (which does not know about Zig).
 override_dh_auto_build:
-	just build-ffi-release
+	just build-cli-release
 	just build-launcher-release
 
 # Override the install step to place files into the package staging tree.
 # dh_auto_install would look for a Makefile install target; we do it manually.
 override_dh_auto_install:
 	# Shared library — goes to /usr/lib/
-	install -Dm755 src/interface/ffi/zig-out/lib/libgossamer.so \
-		debian/gossamer/usr/lib/libgossamer.so
+	install -d debian/gossamer/usr/lib
+	cp -a src/interface/ffi/zig-out/lib/libgossamer.so* debian/gossamer/usr/lib/
 
-	# CLI launcher (wasmtime host) — installed as `gossamer` so existing
-	# UX is preserved. Renames gossamer-launcher → gossamer.
+	# Dispatch the installed run command to the native desktop runner.
+	install -Dm755 packaging/debian/gossamer.sh debian/gossamer/usr/bin/gossamer
+	install -Dm755 cli/zig-out/bin/gossamer debian/gossamer/usr/bin/gossamer-desktop
 	install -Dm755 cli/launcher/zig-out/bin/gossamer-launcher \
-		debian/gossamer/usr/bin/gossamer
+		debian/gossamer/usr/bin/gossamer-launcher
+	patchelf --remove-rpath debian/gossamer/usr/bin/gossamer-launcher
+	patchelf --remove-rpath debian/gossamer/usr/bin/gossamer-desktop
 
 	# Precompiled cli.wasm — discovered by the launcher at
 	# <exe_dir>/../share/gossamer/cli.wasm at runtime.
