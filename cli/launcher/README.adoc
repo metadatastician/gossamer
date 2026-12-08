@@ -82,7 +82,10 @@ To check the result counts of the compiled CLI and fixture modules, run from
 bash tests/main-results.sh ./zig-out/bin/gossamer-launcher ./zig-out/share/gossamer/cli.wasm
 ----
 
-The bundled CLI writes its dispatch banner and numeric diagnostic to stderr.
+The bundled guest's `run` command opens the current project through the native
+desktop runner and returns when the window closes. From the packaged Hello
+project, invoke `gossamer /usr/share/gossamer/cli.wasm run` to select it
+explicitly. Other guest commands write their banner and diagnostic to stderr.
 Missing and unknown subcommands call `env::cli_dispatch_failed()` and exit 2.
 Recognized commands exit 0. Check the exact output and exit codes with:
 

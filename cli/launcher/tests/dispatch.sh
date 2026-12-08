@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
-launcher=${1:?expected launcher path}
-guest=${2:?expected CLI guest path}
+launcher=$(realpath "${1:?expected launcher path}")
+guest=$(realpath "${2:?expected CLI guest path}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -31,7 +31,16 @@ check_dispatch() {
     return 1
 }
 
-check_dispatch 0 400 'gossamer run: would load built frontend in webview (stub)' run
+# A headless project exercises the same run dispatch without a display server.
+printf '%s\n' '{"mode":"headless"}' >"$work/gossamer.conf.json"
+(cd "$work" && timeout 15 "$launcher" "$guest" run >run-output 2>&1)
+grep -Fq 'Headless mode selected' "$work/run-output"
+# Project setup errors must propagate back through the Wasm host call.
+printf '%s\n' '{"frontendDist":"missing"}' >"$work/gossamer.conf.json"
+status=0
+(cd "$work" && timeout 15 "$launcher" "$guest" run >run-error 2>&1) || status=$?
+[[ $status == 1 ]]
+grep -Fq 'DistNotFound' "$work/run-error"
 check_dispatch 0 500 'gossamer bundle: would assemble deb package (stub)' bundle
 check_dispatch 0 600 'gossamer init: would create gossamer.conf.json (stub)' init
 check_dispatch 2 900 'gossamer: unknown subcommand' unknown-command

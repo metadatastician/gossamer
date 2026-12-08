@@ -39,6 +39,12 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    exe_module.addImport("desktop_cli", b.createModule(.{
+        .root_source_file = b.path("../src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
+
     // libwasmtime ships as a shared library at /usr/local/lib by default
     // when installed from the c-api release tarball. addIncludePath is
     // not strictly needed because /usr/local/include is on Zig's default
