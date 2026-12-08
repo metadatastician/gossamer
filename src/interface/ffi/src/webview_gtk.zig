@@ -412,6 +412,7 @@ fn chooseTransmuteMode(button: *c.GtkWidget, handle: *GossamerHandle) callconv(.
             if (shell.gossamer_transmute(@intFromPtr(handle), @intFromEnum(mode)) == .ok) {
                 const popover = c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type());
                 c.gtk_popover_popdown(@ptrCast(popover));
+                c.gtk_widget_grab_focus(handle.webview.webview);
             }
             return;
         }

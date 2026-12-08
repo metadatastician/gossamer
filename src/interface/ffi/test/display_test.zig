@@ -752,6 +752,30 @@ test "display: Transmute restores a live GUI button after each text mode" {
         ));
         try expectTransmuteReply(reply);
     }
+
+    // A page can opt into a live TUI after an earlier generated-text round trip.
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\const sheet = document.createElement('style');
+        \\sheet.dataset.gossamerTui = '';
+        \\sheet.media = 'not all';
+        \\sheet.textContent = ':root { --presentation: text; }';
+        \\document.head.append(sheet);
+        \\document.body.tabIndex = 7;
+        \\button.focus();
+    ));
+    try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 1));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\if (getComputedStyle(document.body).getPropertyValue('--presentation').trim() === 'text'
+        \\    && document.activeElement === document.body && button.getClientRects().length)
+        \\    document.querySelector('button').click();
+    ));
+    try expectTransmuteReply("{\"clicks\":4}");
+    try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\window.__gossamer_invoke('observe', {restored: sheet.media === 'not all'
+        \\    && document.body.tabIndex === 7 && document.activeElement === button, clicks});
+    ));
+    try expectTransmuteReply("{\"restored\":true,\"clicks\":4}");
 }
 
 test "display: illegal transmute rejected on a real window" {

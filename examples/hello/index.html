@@ -10,6 +10,15 @@
     button { padding: .55rem .9rem; font: inherit; background: #195d50; color: white; border: 0; border-radius: .3rem; }
     output { display: block; margin-top: 1rem; font-family: monospace; overflow-wrap: anywhere; }
   </style>
+  <style data-gossamer-tui media="not all">
+    :root { font: 100%/1.5 monospace; color: #c9d1d9; background: #0d1117; }
+    main { margin: 1rem; padding: 0; }
+    h1 { font: bold 1em monospace; color: #61e6ea; }
+    button { padding: .15em .35em; font: bold 1em monospace; color: #ffe168; background: transparent; }
+    button::before { content: "[" / ""; }
+    button::after { content: "]" / ""; }
+    button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  </style>
 </head>
 <body>
   <main>

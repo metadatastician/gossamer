@@ -114,9 +114,13 @@ to send a request to the native handler. The page displays
 `just hello` again. On WSLg, `GDK_BACKEND=x11 just hello` selects X11.
 
 On GTK, the open-frame *Transmute* button in the title bar opens a form chooser.
-Select *Text (TUI)* to see Hello as text. Open *Transmute* again and select
-*Graphical (GUI)*. The *Read window mode* button can now make another native
-request in the same window.
+Select *Text (TUI)*, press Tab to focus *Read window mode*, then press Enter.
+The native reply appears in the text view. Open *Transmute* and select
+*Graphical (GUI)* to see the same reply there.
+
+Hello supplies an inline `<style data-gossamer-tui media="not all">` stylesheet.
+Gossamer activates it in TUI mode so the original controls, handlers and live
+output stay available. Pages without this stylesheet use the generated text view.
 
 To reuse the built CLI from the checkout, run
 `(cd examples/hello && ../../cli/zig-out/bin/gossamer run)`.

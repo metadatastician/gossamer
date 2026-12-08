@@ -1814,8 +1814,14 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
                 \\(function(){
                 \\  if(window.__gossamer_gui_backup){
                 \\    var saved=window.__gossamer_gui_backup;
-                \\    saved.view.remove();
-                \\    saved.body.style.setProperty('display',saved.display,saved.priority);
+                \\    if(saved.stylesheet){
+                \\      saved.stylesheet.media=saved.media;
+                \\      if(saved.tabIndex===null) saved.body.removeAttribute('tabindex');
+                \\      else saved.body.setAttribute('tabindex',saved.tabIndex);
+                \\    } else {
+                \\      saved.view.remove();
+                \\      saved.body.style.setProperty('display',saved.display,saved.priority);
+                \\    }
                 \\    if(saved.focus && saved.focus.isConnected) saved.focus.focus({preventScroll:true});
                 \\    window.scrollTo(saved.x,saved.y);
                 \\    delete window.__gossamer_gui_backup;
@@ -1835,6 +1841,18 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             // The text view is a sibling of the live application body.
             const tui_js =
                 \\(function(){
+                \\  var stylesheet=document.querySelector('style[data-gossamer-tui]');
+                \\  if(stylesheet){
+                \\    var body=document.body;
+                \\    window.__gossamer_gui_backup={body:body,stylesheet:stylesheet,media:stylesheet.media,
+                \\      tabIndex:body.getAttribute('tabindex'),focus:document.activeElement,x:window.scrollX,y:window.scrollY};
+                \\    stylesheet.media='all';
+                \\    body.setAttribute('tabindex','-1');
+                \\    body.focus({preventScroll:true});
+                \\    window.scrollTo(0,0);
+                \\    window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'tui'});
+                \\    return;
+                \\  }
                 \\  var C={h1:'\x1b[1;36m',h2:'\x1b[1;33m',h3:'\x1b[1;35m',h4:'\x1b[33m',
                 \\    a:'\x1b[4;34m',code:'\x1b[32m',strong:'\x1b[1m',em:'\x1b[3m',
                 \\    li:'\x1b[37m',th:'\x1b[1;37m',td:'\x1b[37m',R:'\x1b[0m'};
