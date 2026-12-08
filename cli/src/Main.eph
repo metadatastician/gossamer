@@ -40,6 +40,7 @@ extern "env" {
   fn say_string(s: String): Unit
 
   // argv
+  fn cli_dispatch_failed(): Unit
   fn argv_count(): I32
   fn argv_eq_string(idx: I32, literal: String): I32
 
@@ -101,9 +102,13 @@ fn dispatchCode(s: Subcommand): I32 =
 // the gossamer_create_ex / gossamer_run integration with the wasm
 // event-loop story is settled.
 
+fn usageError(message: String): Unit =
+  let _ : Unit = say_string(message)
+  cli_dispatch_failed()
+
 fn announce(s: Subcommand): Unit =
   match s of
-    | NoArg   => say_string("gossamer: no subcommand (run `gossamer info` for help)")
+    | NoArg   => usageError("gossamer: no subcommand (run `gossamer info` for help)")
     | Version => say_string("gossamer version (typed-wasm guest)")
     | Info    => say_string("gossamer info: typed-wasm guest reporting in")
     | Dev     => say_string("gossamer dev: would start webview + watcher (stub)")
@@ -111,7 +116,7 @@ fn announce(s: Subcommand): Unit =
     | Run     => say_string("gossamer run: would load built frontend in webview (stub)")
     | Bundle  => say_string("gossamer bundle: would assemble deb package (stub)")
     | Init    => say_string("gossamer init: would create gossamer.conf.json (stub)")
-    | Unknown => say_string("gossamer: unknown subcommand")
+    | Unknown => usageError("gossamer: unknown subcommand")
   end
 
 // ── Liveness signals ─────────────────────────────────────────────────────

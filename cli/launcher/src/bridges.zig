@@ -559,6 +559,13 @@ fn bSayString(env_raw: ?*anyopaque, _: ?*c.wasmtime_caller_t, args: [*c]const c.
     return null;
 }
 
+/// Record a CLI usage error independently of the Wasm main result type.
+fn bCliDispatchFailed(env_raw: ?*anyopaque, _: ?*c.wasmtime_caller_t, _: [*c]const c.wasmtime_val_t, _: usize, _: [*c]c.wasmtime_val_t, _: usize) callconv(.c) ?*c.wasm_trap_t {
+    const env: *launcher.HostEnv = @alignCast(@ptrCast(env_raw orelse return null));
+    env.dispatch_failed = true;
+    return null;
+}
+
 /// env::argv_eq_string(idx: i32, literal: String) -> i32
 /// Returns 1 if argv[idx] equals the literal byte-for-byte, 0 otherwise.
 /// Unblocks subcommand-name dispatch from .eph: rather than match by
@@ -642,6 +649,8 @@ pub const Imports = [_]launcher.ImportSpec{
 
     // Capability tokens
     .{ .name = "cap_token", .params = &.{I32}, .results = &.{I64}, .callback = &bCapToken },
+
+    .{ .name = "cli_dispatch_failed", .params = &.{}, .results = &.{}, .callback = &bCliDispatchFailed },
 
     // Ephapax-String-aware helpers
     .{ .name = "say_string", .params = &.{I32}, .results = &.{}, .callback = &bSayString },

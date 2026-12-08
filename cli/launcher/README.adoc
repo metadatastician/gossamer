@@ -13,6 +13,9 @@ binary, runtime discovery) lands in 14a.5c.
 == Prerequisites
 
 * Zig 0.15+ (project standard).
+* Set `EPHAPAX` to the compiler built from the `EPHAPAX_REF` in
+  `.github/workflows/ci-cd.yml`. Its allocator places the guest heap
+  above the command names and diagnostic strings.
 * `libwasmtime` C API v44.0.1+ — install from the official release
   bundle:
 +
@@ -77,6 +80,15 @@ To check the result counts of the compiled CLI and fixture modules, run from
 [source,sh]
 ----
 bash tests/main-results.sh ./zig-out/bin/gossamer-launcher ./zig-out/share/gossamer/cli.wasm
+----
+
+The bundled CLI writes its dispatch banner and numeric diagnostic to stderr.
+Missing and unknown subcommands call `env::cli_dispatch_failed()` and exit 2.
+Recognized commands exit 0. Check the exact output and exit codes with:
+
+[source,sh]
+----
+bash tests/dispatch.sh ./zig-out/bin/gossamer-launcher ./zig-out/share/gossamer/cli.wasm
 ----
 
 == What the launcher provides

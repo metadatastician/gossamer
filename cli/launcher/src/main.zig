@@ -48,6 +48,7 @@ pub const HostEnv = struct {
     /// argv visible to the wasm guest. argv[0] of the launcher is
     /// dropped so the guest sees only its own arguments.
     argv: []const []const u8,
+    dispatch_failed: bool = false,
     /// Set after instantiation so the print_string / argv_arg_get
     /// callbacks can resolve guest pointer arguments into host slices.
     memory: ?*c.wasmtime_memory_t = null,
@@ -454,5 +455,5 @@ pub fn main() !u8 {
     if (reportTrap("main", trap) != 0) return 1;
     for (results) |*result| c.wasmtime_val_unroot(result);
 
-    return 0;
+    return if (host_env.dispatch_failed) 2 else 0;
 }
