@@ -32,13 +32,13 @@ post-14a.5b/5c the call chain has no architectural gap.
 [source]
 ----
 process main thread
-  └── launcher main()              (cli/launcher/src/main.zig:302)
-        └── wasmtime_func_call     (cli/launcher/src/main.zig:446)
-              └── guest GossamerCli.main()    (cli/src/Main.eph:141)
-                    └── env::gossamer_run    (host import)
-                          └── bRun           (cli/launcher/src/bridges.zig:270)
+  └── launcher main()
+        └── wasmtime_func_call
+              └── guest GossamerCli.main() → Run
+                    └── env::cli_run_project → bCliRunProject
+                          └── desktop_cli.runProject → cmdRun
                                 └── gossamer_run(handle)
-                                      └── gtk_main()   ← blocks here
+                                      └── gtk_main()
 ----
 
 Every step in this chain executes on the same OS thread (the launcher
@@ -55,8 +55,8 @@ in the same stack via `gossamer_create_ex`.
   a per-instance value, not a shared structure, so we don't need locks
   around it.
 . wasmtime host imports execute synchronously in the guest's call
-  context. `bRun` (`bridges.zig:270`) is a thin shim that immediately
-  calls into Zig's `gossamer_run`; there is no thread crossing.
+  context. The Run bridge calls the shared desktop project runner, which
+  sets up the window and IPC before entering `gossamer_run`.
 . GTK's worker-thread-to-main-thread marshalling is internal to
   libgossamer (see `webview_gtk.zig:488,636,696` for the g_idle_add
   pattern) and is independent of how the loop was entered. From GTK's
