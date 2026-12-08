@@ -145,6 +145,10 @@ pub fn build(b: *std.Build) void {
         .name = "gossamer",
         .root_module = root_module,
         .linkage = .dynamic,
+        // On Zig 0.15.2 the x86 Debug backend crashes in the shared
+        // library's thread-local CSPRNG when the host grants capabilities.
+        .use_llvm = if (optimize == .Debug and target.result.cpu.arch == .x86_64 and
+            target.result.os.tag == .linux and target.result.abi == .gnu) true else null,
         .version = .{ .major = 0, .minor = 3, .patch = 0 },
     });
 

@@ -198,9 +198,8 @@ jobs:
       - name: Build pinned Ephapax compiler
         id: ephapax
         env:
-          # Includes the validator-backed extern Unit/local-width repairs;
-          # verified locally against this repository's real Main.eph.
-          EPHAPAX_REF: 82d709991328a7bd2b0775f01e7d3e3259fdd2d3
+          # Initialize the guest heap above its static CLI command strings.
+          EPHAPAX_REF: df6883ec5cf0bf0550f4d80283dc8dcca58dc20f
         run: |
           src="$RUNNER_TEMP/ephapax"
           git init "$src"
@@ -225,6 +224,7 @@ jobs:
           cd /usr/share/gossamer/examples/window-controls
           test -r index.html
           gossamer-desktop info | grep -F "Window Controls Demo"
+          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
           sudo dpkg --purge gossamer
           test ! -e /usr/bin/gossamer-desktop
 
