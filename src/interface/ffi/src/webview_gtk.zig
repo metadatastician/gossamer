@@ -38,6 +38,8 @@ pub const WebviewState = struct {
     window: *c.GtkWidget,
     /// WebKitGTK web view widget
     webview: *c.GtkWidget,
+    /// GUI and TUI choices owned by the decorated window's Transmute popover.
+    transmute_choices: ?[2]*c.GtkWidget = null,
     /// Whether GTK has been initialised (process-global)
     gtk_initialized: bool,
     /// Horizontal paned container (webview left, groove dock right).
@@ -83,7 +85,6 @@ pub fn create(
     };
 
     // Configure window properties
-    c.gtk_window_set_title(@ptrCast(window), title);
     c.gtk_window_set_default_size(
         @ptrCast(window),
         @intCast(width),
@@ -91,6 +92,16 @@ pub fn create(
     );
     c.gtk_window_set_resizable(@ptrCast(window), @intFromBool(resizable));
     c.gtk_window_set_decorated(@ptrCast(window), @intFromBool(decorations));
+
+    if (decorations) {
+        // GTK requires the title bar to be installed before the window is realised.
+        const header = c.gtk_header_bar_new();
+        c.gtk_header_bar_set_show_close_button(@ptrCast(header), 1);
+        c.gtk_header_bar_set_has_subtitle(@ptrCast(header), 0);
+        c.gtk_window_set_titlebar(@ptrCast(window), header);
+    }
+
+    c.gtk_window_set_title(@ptrCast(window), title);
 
     if (min_width != 0 or min_height != 0 or max_width != 0 or max_height != 0) {
         var geometry: c.GdkGeometry = std.mem.zeroes(c.GdkGeometry);
@@ -363,8 +374,81 @@ pub fn destroy(state: *WebviewState) void {
     }
 }
 
-// Signal handler: called when the GTK window is destroyed.
+const shell = @import("main.zig");
+const frame_modes = [_]shell.TransmuteMode{ .gui, .tui };
+
+fn drawTransmuteIcon(area: *c.GtkWidget, cr: *c.cairo_t, _: ?*anyopaque) callconv(.c) c_int {
+    const style = c.gtk_widget_get_style_context(area);
+    var ink: c.GdkRGBA = undefined;
+    c.gtk_style_context_get_color(style, c.gtk_widget_get_state_flags(area), &ink);
+    c.gdk_cairo_set_source_rgba(cr, &ink);
+    const x: f64 = @floatFromInt(c.gtk_widget_get_allocated_width(area) - 16);
+    const y: f64 = @floatFromInt(c.gtk_widget_get_allocated_height(area) - 16);
+    c.cairo_translate(cr, x / 2, y / 2);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_SQUARE);
+    c.cairo_move_to(cr, 6, 2.5);
+    c.cairo_line_to(cr, 2.5, 2.5);
+    c.cairo_line_to(cr, 2.5, 13.5);
+    c.cairo_line_to(cr, 6, 13.5);
+    c.cairo_move_to(cr, 9.5, 2.5);
+    c.cairo_curve_to(cr, 14.5, 5, 14.5, 11, 9.5, 13.5);
+    c.cairo_stroke(cr);
+    return 0;
+}
+
+fn refreshTransmuteChoices(_: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
+    const current = std.meta.intToEnum(shell.TransmuteMode, shell.gossamer_transmute_get(@intFromPtr(handle))) catch null;
+    for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
+        const allowed = if (current) |old| shell.validTransition(old, mode) else false;
+        c.gtk_widget_set_sensitive(choice, @intFromBool(allowed));
+        c.g_object_set(choice, "active", @as(c_int, @intFromBool(current == mode)), @as(?[*:0]const u8, null));
+    }
+}
+
+fn chooseTransmuteMode(button: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
+    for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
+        if (button == choice) {
+            if (shell.gossamer_transmute(@intFromPtr(handle), @intFromEnum(mode)) == .ok) {
+                const popover = c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type());
+                c.gtk_popover_popdown(@ptrCast(popover));
+                c.gtk_widget_grab_focus(handle.webview.webview);
+            }
+            return;
+        }
+    }
+}
+
+fn addTransmuteControl(header: *c.GtkWidget, handle: *GossamerHandle) void {
+    const button = c.gtk_menu_button_new();
+    const icon = c.gtk_drawing_area_new();
+    c.gtk_widget_set_size_request(icon, 16, 16);
+    _ = c.g_signal_connect_data(icon, "draw", @ptrCast(&drawTransmuteIcon), null, null, 0);
+    c.gtk_button_set_image(@ptrCast(button), icon);
+    c.gtk_button_set_always_show_image(@ptrCast(button), 1);
+    c.gtk_widget_set_tooltip_text(button, "Transmute — change window form");
+    c.atk_object_set_name(c.gtk_widget_get_accessible(button), "Transmute");
+
+    const popover = c.gtk_popover_new(button);
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    var choices: [2]*c.GtkWidget = undefined;
+    for (&choices, [_][*:0]const u8{ "Graphical (GUI)", "Text (TUI)" }) |*choice, label| {
+        choice.* = c.gtk_model_button_new().?;
+        c.g_object_set(choice.*, "text", label, "role", @as(c_int, c.GTK_BUTTON_ROLE_RADIO), @as(?[*:0]const u8, null));
+        _ = c.g_signal_connect_data(choice.*, "clicked", @ptrCast(&chooseTransmuteMode), handle, null, 0);
+        c.gtk_container_add(@ptrCast(box), choice.*);
+    }
+    handle.webview.transmute_choices = choices;
+    c.gtk_container_add(@ptrCast(popover), box);
+    c.gtk_widget_show_all(box);
+    _ = c.g_signal_connect_data(popover, "show", @ptrCast(&refreshTransmuteChoices), handle, null, 0);
+    c.gtk_menu_button_set_popover(@ptrCast(button), popover);
+    c.gtk_header_bar_pack_end(@ptrCast(header), button);
+    c.gtk_widget_show_all(button);
+}
+
 pub fn attachLifecycle(handle: *GossamerHandle) void {
+    if (c.gtk_window_get_titlebar(@ptrCast(handle.webview.window))) |header| addTransmuteControl(header, handle);
     _ = c.g_signal_connect_data(handle.webview.window, "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
 }
 
@@ -491,8 +575,8 @@ pub fn registerIPCHandler(state: *WebviewState, handle: *GossamerHandle) Platfor
 const AsyncIPCContext = struct {
     /// Owning allocator (for self-cleanup)
     allocator: std.mem.Allocator,
-    /// Back-reference to the webview handle (for JS eval on main thread)
-    handle: *GossamerHandle,
+    /// Initialized in place before spawn. Only the GTK thread delivers replies.
+    reply_view: c.GWeakRef = undefined,
     /// Call ID from JavaScript (heap-duped, owned)
     id: []u8,
     /// Null-terminated payload string (heap-duped, owned)
@@ -525,6 +609,9 @@ fn onIPCMessage(
 ) callconv(.c) void {
     const handle: *GossamerHandle = @ptrCast(@alignCast(user_data orelse return));
     const js_result = result orelse return;
+    var reply_view: c.GWeakRef = undefined;
+    c.g_weak_ref_init(&reply_view, handle.webview.webview);
+    defer c.g_weak_ref_clear(&reply_view);
 
     // Extract the message string from the JavaScript result
     const js_value = c.webkit_javascript_result_get_js_value(js_result);
@@ -552,7 +639,7 @@ fn onIPCMessage(
     const id = parsed.value.id;
     const name = parsed.value.name;
     if (name.len == 0) {
-        sendIPCError(handle, id, "Missing 'name' field in IPC message");
+        sendIPCError(&reply_view, id, "Missing 'name' field in IPC message");
         return;
     }
     const payload_raw = parsed.value.payload;
@@ -566,16 +653,16 @@ fn onIPCMessage(
     const payload = blk: {
         if (is_binary and payload_raw.len > 0) {
             const decoded = std.base64.standard.Decoder.calcSizeForSlice(payload_raw) catch {
-                sendIPCError(handle, id, "Invalid base64 in binary IPC payload");
+                sendIPCError(&reply_view, id, "Invalid base64 in binary IPC payload");
                 return;
             };
             const buf = allocator.alloc(u8, decoded) catch {
-                sendIPCError(handle, id, "Out of memory decoding binary payload");
+                sendIPCError(&reply_view, id, "Out of memory decoding binary payload");
                 return;
             };
             std.base64.standard.Decoder.decode(buf, payload_raw) catch {
                 allocator.free(buf);
-                sendIPCError(handle, id, "Base64 decode error in binary payload");
+                sendIPCError(&reply_view, id, "Base64 decode error in binary payload");
                 return;
             };
             decoded_buf = buf;
@@ -586,12 +673,12 @@ fn onIPCMessage(
 
     // Look up the binding by name
     const entry: BindingEntry = handle.bindings.get(name) orelse {
-        sendIPCError(handle, id, "No handler bound for command");
+        sendIPCError(&reply_view, id, "No handler bound for command");
         return;
     };
 
     if (!entry.beginCall()) {
-        sendIPCError(handle, id, entry.unavailableMessage());
+        sendIPCError(&reply_view, id, entry.unavailableMessage());
         return;
     }
     var worker_owns_call = false;
@@ -603,14 +690,14 @@ fn onIPCMessage(
     if (entry.run_async) {
         // Try to acquire an inflight slot (bounded at MAX_INFLIGHT_ASYNC)
         const slot = async_ipc.acquireSlot() orelse {
-            sendIPCError(handle, id, "Too many inflight async IPC calls (max 256)");
+            sendIPCError(&reply_view, id, "Too many inflight async IPC calls (max 256)");
             return;
         };
 
         // Heap-allocate context for the worker thread
         const ctx = allocator.create(AsyncIPCContext) catch {
             async_ipc.releaseSlot(slot);
-            sendIPCError(handle, id, "Out of memory allocating async context");
+            sendIPCError(&reply_view, id, "Out of memory allocating async context");
             return;
         };
 
@@ -619,20 +706,19 @@ fn onIPCMessage(
         const id_duped = allocator.dupe(u8, id) catch {
             allocator.destroy(ctx);
             async_ipc.releaseSlot(slot);
-            sendIPCError(handle, id, "Out of memory");
+            sendIPCError(&reply_view, id, "Out of memory");
             return;
         };
         const payload_duped = allocator.dupeZ(u8, payload) catch {
             allocator.free(id_duped);
             allocator.destroy(ctx);
             async_ipc.releaseSlot(slot);
-            sendIPCError(handle, id, "Out of memory");
+            sendIPCError(&reply_view, id, "Out of memory");
             return;
         };
 
         ctx.* = .{
             .allocator = allocator,
-            .handle = handle,
             .id = id_duped,
             .payload_z = payload_duped,
             .callback = entry.callback,
@@ -641,15 +727,18 @@ fn onIPCMessage(
             .channel = entry.channel,
         };
 
+        c.g_weak_ref_init(&ctx.reply_view, handle.webview.webview);
+
         // Spawn worker thread — the callback runs off the GTK main thread.
         // detach() so the OS reclaims the thread stack when the worker exits;
         // we never join (response arrives via g_idle_add instead).
         const t = std.Thread.spawn(.{}, asyncWorkerFn, .{ctx}) catch {
+            c.g_weak_ref_clear(&ctx.reply_view);
             allocator.free(payload_duped);
             allocator.free(id_duped);
             allocator.destroy(ctx);
             async_ipc.releaseSlot(slot);
-            sendIPCError(handle, id, "Failed to spawn worker thread");
+            sendIPCError(&reply_view, id, "Failed to spawn worker thread");
             return;
         };
         worker_owns_call = true;
@@ -663,7 +752,7 @@ fn onIPCMessage(
     // ─── Synchronous dispatch path (original behaviour) ───
     // Fast commands run inline on the GTK main thread.
     const payload_z = allocator.dupeZ(u8, payload) catch {
-        sendIPCError(handle, id, "Out of memory");
+        sendIPCError(&reply_view, id, "Out of memory");
         return;
     };
     defer allocator.free(payload_z);
@@ -672,13 +761,13 @@ fn onIPCMessage(
     // Guard against null returns: std.mem.span on a null sentinel pointer is UB.
     const response_ptr = entry.callback(payload_z, entry.user_data);
     if (@intFromPtr(response_ptr) == 0) {
-        sendIPCError(handle, id, "Sync callback returned null");
+        sendIPCError(&reply_view, id, "Sync callback returned null");
         return;
     }
     const response = std.mem.span(response_ptr);
 
     // Send the response back to JavaScript
-    sendIPCResponse(handle, id, response);
+    sendIPCResponse(&reply_view, id, response);
 }
 
 /// Worker function that runs on a spawned thread for async IPC dispatch.
@@ -722,18 +811,17 @@ fn asyncIdleCallback(user_data: ?*anyopaque) callconv(.c) c_int {
     const ctx: *AsyncIPCContext = @ptrCast(@alignCast(user_data orelse return 0));
     const allocator = ctx.allocator;
 
-    // Deliver the response or error to JavaScript.
-    // Do not dereference handle liveness flags here: the window may have been
-    // closed and the handle freed while this async callback was in flight.
+    // A disposed webview drops the reply. The inflight slot and buffers
+    // are released in either case.
     if (ctx.err_msg) |err_msg| {
-        sendIPCError(ctx.handle, ctx.id, err_msg);
+        sendIPCError(&ctx.reply_view, ctx.id, err_msg);
     } else if (ctx.response) |response| {
-        sendIPCResponse(ctx.handle, ctx.id, response);
+        sendIPCResponse(&ctx.reply_view, ctx.id, response);
     } else {
-        sendIPCError(ctx.handle, ctx.id, "Async callback returned null");
+        sendIPCError(&ctx.reply_view, ctx.id, "Async callback returned null");
     }
 
-    // Release the inflight slot
+    c.g_weak_ref_clear(&ctx.reply_view);
     async_ipc.releaseSlot(ctx.inflight_slot);
 
     // Clean up heap-allocated context
@@ -746,10 +834,20 @@ fn asyncIdleCallback(user_data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+/// Both inline handlers and queued workers can outlive the destination widget.
+/// Acquire a strong reference only for evaluation on the GTK thread.
+fn evalIPCReply(view: *c.GWeakRef, js: [*:0]const u8) bool {
+    const object = c.g_weak_ref_get(view) orelse return false;
+    defer c.g_object_unref(object);
+    // Both registrations initialize the weak reference with the originating WebKitWebView.
+    c.webkit_web_view_run_javascript(@ptrCast(@alignCast(object)), js, null, null, null);
+    return true;
+}
+
 /// Send a success response back to the JavaScript IPC bridge.
 /// response must contain JSON text; the bridge parses it, resolves the callback
 /// identified by id, and removes it. Allocation/evaluation errors are ignored.
-fn sendIPCResponse(handle: *GossamerHandle, id: []const u8, response: []const u8) void {
+fn sendIPCResponse(view: *c.GWeakRef, id: []const u8, response: []const u8) void {
     const allocator = std.heap.c_allocator;
 
     // Build JS: window.__gossamer_callbacks["id"].resolve(JSON.parse("response"));
@@ -767,13 +865,13 @@ fn sendIPCResponse(handle: *GossamerHandle, id: []const u8, response: []const u8
     ) catch return;
     defer allocator.free(js);
 
-    eval(&handle.webview, js) catch {};
+    _ = evalIPCReply(view, js);
 }
 
 /// Send an error response back to the JavaScript IPC bridge.
 /// Reject the callback identified by id with the supplied message and remove it.
 /// Allocation/evaluation errors are ignored.
-fn sendIPCError(handle: *GossamerHandle, id: []const u8, msg: []const u8) void {
+fn sendIPCError(view: *c.GWeakRef, id: []const u8, msg: []const u8) void {
     const allocator = std.heap.c_allocator;
     const escaped_id = escapeForJS(allocator, id) catch return;
     defer allocator.free(escaped_id);
@@ -787,7 +885,7 @@ fn sendIPCError(handle: *GossamerHandle, id: []const u8, msg: []const u8) void {
     ) catch return;
     defer allocator.free(js);
 
-    eval(&handle.webview, js) catch {};
+    _ = evalIPCReply(view, js);
 }
 
 /// Escape a string for embedding inside a JavaScript double-quoted string.
@@ -815,4 +913,21 @@ fn escapeForJS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     }
 
     return result.toOwnedSlice(allocator);
+}
+
+test "IPC replies expire when the originating GTK window is destroyed" {
+    if (c.gtk_init_check(null, null) == 0) return error.SkipZigTest;
+    var state = try create("Reply lifetime", 200, 200, 0, 0, 0, 0, true, true, false, false);
+    defer destroy(&state);
+
+    // Keep the widget allocation alive to distinguish disposal from finalization.
+    const held = c.g_object_ref(state.webview);
+    defer c.g_object_unref(held);
+    var view: c.GWeakRef = undefined;
+    c.g_weak_ref_init(&view, state.webview);
+    defer c.g_weak_ref_clear(&view);
+
+    try std.testing.expect(evalIPCReply(&view, "void 0"));
+    try requestClose(&state);
+    try std.testing.expect(!evalIPCReply(&view, "void 0"));
 }

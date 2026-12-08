@@ -183,7 +183,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install packaging tools
-        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf
+        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth openbox wmctrl xdotool dbus-x11
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
@@ -220,6 +220,7 @@ jobs:
       - name: Exercise the installed Debian desktop runner
         run: |
           sudo dpkg -i dist/linux/*.deb
+          xvfb-run -a dbus-run-session -- bash scripts/tests/debian-run.sh
           cd /usr/share/gossamer/examples/window-controls
           test -r index.html
           gossamer-desktop info | grep -F "Window Controls Demo"

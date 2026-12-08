@@ -104,6 +104,35 @@ fn handleToU64(handle: *gossamer.GossamerHandle) u64 {
     return @intCast(@intFromPtr(handle));
 }
 
+extern fn g_main_context_iteration(context: ?*anyopaque, may_block: c_int) c_int;
+extern fn webkit_web_view_is_loading(view: *anyopaque) c_int;
+
+const builtin = @import("builtin");
+const uses_gtk = switch (builtin.os.tag) {
+    .linux => builtin.abi != .android and builtin.abi != .androideabi,
+    .freebsd, .openbsd, .netbsd => true,
+    else => false,
+};
+
+const display_timeout_ns = 30 * std.time.ns_per_s;
+
+fn dispatchDisplayEvents() void {
+    if (g_main_context_iteration(null, 0) == 0) std.Thread.sleep(std.time.ns_per_ms);
+}
+
+/// The FFI returns as soon as WebKit accepts a load. Drive GTK until that
+/// load finishes so successive fixtures do not pile up starting web processes.
+fn expectPageLoad(handle: *gossamer.GossamerHandle, result: Result) !void {
+    try testing.expectEqual(Result.ok, result);
+    if (!uses_gtk) return;
+
+    var timer = try std.time.Timer.start();
+    while (webkit_web_view_is_loading(handle.webview.webview) != 0) {
+        if (timer.read() >= display_timeout_ns) return error.WebKitLoadTimedOut;
+        dispatchDisplayEvents();
+    }
+}
+
 //==============================================================================
 // Webview Creation & Destruction Tests
 //==============================================================================
@@ -156,11 +185,10 @@ test "display: load HTML into webview returns ok" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_load_html(
+    try expectPageLoad(handle, gossamer_load_html(
         ptr,
         "<html><body><h1>Gossamer Display Test</h1></body></html>",
-    );
-    try testing.expectEqual(Result.ok, result);
+    ));
 
     gossamer_destroy(ptr);
 }
@@ -177,8 +205,7 @@ test "display: load empty HTML returns ok" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_load_html(ptr, "");
-    try testing.expectEqual(Result.ok, result);
+    try expectPageLoad(handle, gossamer_load_html(ptr, ""));
 
     gossamer_destroy(ptr);
 }
@@ -199,11 +226,10 @@ test "display: navigate to data URI returns ok" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_navigate(
+    try expectPageLoad(handle, gossamer_navigate(
         ptr,
         "data:text/html,<h1>Hello%20from%20data%20URI</h1>",
-    );
-    try testing.expectEqual(Result.ok, result);
+    ));
 
     gossamer_destroy(ptr);
 }
@@ -220,8 +246,7 @@ test "display: navigate to about:blank returns ok" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_navigate(ptr, "about:blank");
-    try testing.expectEqual(Result.ok, result);
+    try expectPageLoad(handle, gossamer_navigate(ptr, "about:blank"));
 
     gossamer_destroy(ptr);
 }
@@ -243,7 +268,7 @@ test "display: eval JavaScript returns ok" {
     const ptr = handleToU64(handle);
 
     // Load some content first so the JS context exists
-    _ = gossamer_load_html(ptr, "<html><body></body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body></body></html>"));
 
     // Evaluate a simple JS expression
     const result = gossamer_eval(ptr, "document.title = 'Gossamer Test';");
@@ -316,8 +341,7 @@ test "display: create_ex supports launch-time constraints and hidden start" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_load_html(ptr, "<html><body><h1>Hidden</h1></body></html>");
-    try testing.expectEqual(Result.ok, result);
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>Hidden</h1></body></html>"));
     try testing.expectEqual(Result.ok, gossamer_show(ptr));
     try testing.expectEqual(Result.ok, gossamer_hide(ptr));
 
@@ -367,7 +391,7 @@ test "display: channel open on live webview returns non-zero" {
     const ptr = handleToU64(handle);
 
     // Load content before opening IPC channel (WebKit needs a page context)
-    _ = gossamer_load_html(ptr, "<html><body>IPC Test</body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body>IPC Test</body></html>"));
 
     const channel = gossamer_channel_open(ptr);
     try testing.expect(channel != 0);
@@ -394,7 +418,7 @@ test "display: channel bind registers handler without error" {
     };
     const ptr = handleToU64(handle);
 
-    _ = gossamer_load_html(ptr, "<html><body>Bind</body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body>Bind</body></html>"));
 
     const channel = gossamer_channel_open(ptr);
     try testing.expect(channel != 0);
@@ -580,7 +604,7 @@ test "display: create multiple webviews sequentially" {
         };
         const ptr = handleToU64(handle);
 
-        _ = gossamer_load_html(ptr, "<html><body>Sequential</body></html>");
+        try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body>Sequential</body></html>"));
         gossamer_destroy(ptr);
     }
 }
@@ -605,11 +629,10 @@ test "display: create non-resizable non-decorated webview" {
     };
     const ptr = handleToU64(handle);
 
-    const result = gossamer_load_html(
+    try expectPageLoad(handle, gossamer_load_html(
         ptr,
         "<html><body style='margin:0;background:#111;color:#0f0'><h1>Kiosk</h1></body></html>",
-    );
-    try testing.expectEqual(Result.ok, result);
+    ));
 
     gossamer_destroy(ptr);
 }
@@ -640,7 +663,7 @@ test "display: guard set/get cycle — locked blocks close/resize/minimize" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body>Guard</body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body>Guard</body></html>"));
 
     // Default is free (0)
     try testing.expectEqual(@as(c_int, 0), gossamer_guard_get(ptr));
@@ -678,7 +701,7 @@ test "display: transmute gui -> tui -> gui -> cli -> gui round-trip" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body><h1>Content</h1><p>Test</p></body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>Content</h1><p>Test</p></body></html>"));
     _ = gossamer_registry_add(ptr);
 
     // With B2 fixed, .ok now MEANS the transform JS was submitted
@@ -696,6 +719,88 @@ test "display: transmute gui -> tui -> gui -> cli -> gui round-trip" {
     gossamer_destroy(ptr);
 }
 
+// Await an actual WebKit -> native call after each rendered transition.
+fn expectTransmuteReply(expected: []const u8) !void {
+    const start = std.time.milliTimestamp();
+    while (!capture.fired and std.time.milliTimestamp() - start < 10000) {
+        _ = g_main_context_iteration(null, 0);
+        std.Thread.sleep(2 * std.time.ns_per_ms);
+    }
+    if (!capture.fired) {
+        std.debug.print("Timed out waiting for WebKit IPC {s}\n", .{expected});
+        return error.MissingTransmuteReply;
+    }
+    try testing.expectEqualStrings(expected, capture.buf[0..capture.len]);
+    capture = .{};
+}
+
+test "display: Transmute restores a live GUI button after each text mode" {
+    if (!displayAvailable()) return error.SkipZigTest;
+    capture = .{};
+    const handle = gossamer_create("Live Transmute", 400, 300, 1, 1, 0) orelse return error.WindowCreateFailed;
+    const ptr = handleToU64(handle);
+    defer gossamer_destroy(ptr);
+    try testing.expect(gossamer_registry_add(ptr) != 0);
+    const channel = gossamer_channel_open(ptr);
+    try testing.expect(channel != 0);
+    defer gossamer_channel_close(channel);
+    try testing.expectEqual(Result.ok, gossamer_channel_bind(channel, "observe", &echoCaptureCallback, null));
+
+    const html =
+        \\<!doctype html><html><body style="display:flex!important"><button>Hello</button><script>
+        \\const button = document.querySelector('button');
+        \\let clicks = 0;
+        \\button.addEventListener('click', () => window.__gossamer_invoke('observe', {clicks: ++clicks}));
+        \\function clickWhenReady() {
+        \\    if (window.__gossamer_invoke) button.click();
+        \\    else setTimeout(clickWhenReady, 10);
+        \\}
+        \\window.addEventListener('load', clickWhenReady);
+        \\</script></body></html>
+    ;
+    try testing.expectEqual(Result.ok, gossamer_load_html(ptr, html));
+    try expectTransmuteReply("{\"clicks\":1}");
+
+    for ([_]c_int{ 1, 2 }, [_][]const u8{ "{\"clicks\":2}", "{\"clicks\":3}" }) |mode, reply| {
+        try testing.expectEqual(Result.ok, gossamer_transmute(ptr, mode));
+        try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+            \\window.__gossamer_invoke('observe', {textVisible:
+            \\    !button.getClientRects().length && !!document.querySelector('pre').getClientRects().length});
+        ));
+        try expectTransmuteReply("{\"textVisible\":true}");
+        try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
+        try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+            \\if (getComputedStyle(document.body).display === 'flex' && !document.querySelector('pre'))
+            \\    document.querySelector('button').click();
+        ));
+        try expectTransmuteReply(reply);
+    }
+
+    // A page can opt into a live TUI after an earlier generated-text round trip.
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\const sheet = document.createElement('style');
+        \\sheet.dataset.gossamerTui = '';
+        \\sheet.media = 'not all';
+        \\sheet.textContent = ':root { --presentation: text; }';
+        \\document.head.append(sheet);
+        \\document.body.tabIndex = 7;
+        \\button.focus();
+    ));
+    try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 1));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\if (getComputedStyle(document.body).getPropertyValue('--presentation').trim() === 'text'
+        \\    && document.activeElement === document.body && button.getClientRects().length)
+        \\    document.querySelector('button').click();
+    ));
+    try expectTransmuteReply("{\"clicks\":4}");
+    try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+        \\window.__gossamer_invoke('observe', {restored: sheet.media === 'not all'
+        \\    && document.body.tabIndex === 7 && document.activeElement === button, clicks});
+    ));
+    try expectTransmuteReply("{\"restored\":true,\"clicks\":4}");
+}
+
 test "display: illegal transmute rejected on a real window" {
     if (!displayAvailable()) {
         std.debug.print("SKIP: no display server available\n", .{});
@@ -707,7 +812,7 @@ test "display: illegal transmute rejected on a real window" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body><h1>Illegal</h1></body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>Illegal</h1></body></html>"));
     _ = gossamer_registry_add(ptr);
 
     // tui -> cli is illegal (transform-on-transform, noTuiToCli in the
@@ -731,7 +836,7 @@ test "display: detach path restores gui (B1 scenario)" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body><h1>Detach</h1></body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>Detach</h1></body></html>"));
     _ = gossamer_registry_add(ptr);
 
     // gui -> tui -> panll_detach -> gui: the exact B1 path. detach inherits
@@ -758,7 +863,7 @@ test "display: transmute gui -> terminal_export -> gui round-trip" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body><h1>Export</h1></body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>Export</h1></body></html>"));
     _ = gossamer_registry_add(ptr);
 
     // terminal_export is a one-shot export (no DOM transform, no backup);
@@ -782,7 +887,7 @@ test "display: activity set/get cycle" {
         return;
     };
     const ptr = handleToU64(handle);
-    _ = gossamer_load_html(ptr, "<html><body>Activity</body></html>");
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body>Activity</body></html>"));
     _ = gossamer_registry_add(ptr);
 
     try testing.expectEqual(@as(c_int, 4), gossamer_activity_get(ptr)); // realtime default
@@ -830,8 +935,7 @@ test "display: IPC bridge survives load_html (user script persistence)" {
     try testing.expectEqual(Result.ok, bind_result);
 
     // Load HTML after channel setup — bridge should persist via user script
-    const load_result = gossamer_load_html(ptr, "<html><body><h1>After Load</h1></body></html>");
-    try testing.expectEqual(Result.ok, load_result);
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<html><body><h1>After Load</h1></body></html>"));
 
     gossamer_channel_close(channel);
     gossamer_destroy(ptr);
@@ -840,11 +944,6 @@ test "display: IPC bridge survives load_html (user script persistence)" {
 //==============================================================================
 // IPC Payload Round-Trip (regression guard for the envelope-parsing fix)
 //==============================================================================
-
-// One GLib symbol, declared the same extern way as the gossamer_* surface
-// above, so the test can pump the GTK main loop without blocking in
-// gossamer_run(). Resolved at link time against glib-2.0 (linked on Linux).
-extern fn g_main_context_iteration(context: ?*anyopaque, may_block: c_int) c_int;
 
 /// Records the payload the handler actually receives, so the test can assert it
 /// survived the envelope round-trip rather than arriving as an empty object
@@ -866,17 +965,10 @@ fn echoCaptureCallback(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0
 }
 
 test "display: structured IPC payload round-trips to the handler intact" {
-    if (!displayAvailable()) {
-        std.debug.print("SKIP: no display server available\n", .{});
-        return;
-    }
+    if (!uses_gtk or !displayAvailable()) return error.SkipZigTest;
 
     capture = .{};
-
-    const handle = gossamer_create("IPC Payload", 400, 300, 1, 1, 0) orelse {
-        std.debug.print("SKIP: gossamer_create returned null\n", .{});
-        return;
-    };
+    const handle = gossamer_create("IPC Payload", 400, 300, 1, 1, 0) orelse return error.WindowCreationFailed;
     const ptr = handleToU64(handle);
     defer gossamer_destroy(ptr);
 
@@ -907,27 +999,17 @@ test "display: structured IPC payload round-trips to the handler intact" {
     ;
     try testing.expectEqual(Result.ok, gossamer_load_html(ptr, html));
 
-    // Pump the GTK main loop without blocking until the handler fires or the
-    // budget (~2s) is spent.
-    var waited: usize = 0;
-    while (!capture.fired and waited < 500) : (waited += 1) {
-        _ = g_main_context_iteration(null, 0);
-        std.Thread.sleep(4 * std.time.ns_per_ms);
+    // WebKit may still be starting after earlier display fixtures have closed.
+    // Keep dispatching ready sources, and fail if the page never reaches IPC.
+    var timer = try std.time.Timer.start();
+    while (!capture.fired) {
+        if (timer.read() >= display_timeout_ns) return error.IPCPayloadTimedOut;
+        dispatchDisplayEvents();
     }
 
-    if (!capture.fired) {
-        // The command name arrives intact even under the old bug, so a non-fire
-        // here means the environment (headless/slow WebKit) never delivered the
-        // message, not that the payload was corrupted. Skip rather than fail.
-        std.debug.print("SKIP: IPC handler did not fire within budget\n", .{});
-        return;
-    }
-
-    // Under the defect the payload was delivered as `{}`; the fix delivers the
-    // genuine inner JSON. Assert the field survived the envelope round-trip.
-    const got = capture.buf[0..capture.len];
-    try testing.expect(std.mem.indexOf(u8, got, "\"from\"") != null);
-    try testing.expect(std.mem.indexOf(u8, got, "\"page\"") != null);
+    const payload = try std.json.parseFromSlice(struct { from: []const u8 }, testing.allocator, capture.buf[0..capture.len], .{});
+    defer payload.deinit();
+    try testing.expectEqualStrings("page", payload.value.from);
 }
 
 test "display: registered plugin rejects new calls and stays loaded through its last callback" {
