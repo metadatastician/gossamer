@@ -1720,6 +1720,18 @@ threadlocal var transmute_err_buf: [96]u8 = undefined;
 /// PanLL's well-known groove target (groove.zig targets[4]: "panll", port 8000).
 const PANLL_TARGET: u32 = 4;
 
+// Keep the GUI connected to its document while showing the derived text view.
+// Recreating the body from HTML loses listeners, live inputs and embedded frames.
+const show_text_view =
+    \\  var body=document.body;
+    \\  window.__gossamer_gui_backup={body:body,view:view,focus:document.activeElement,
+    \\    display:body.style.getPropertyValue('display'),priority:body.style.getPropertyPriority('display'),
+    \\    x:window.scrollX,y:window.scrollY};
+    \\  body.after(view);
+    \\  body.style.setProperty('display','none','important');
+    \\  window.scrollTo(0,0);
+;
+
 /// Set the transmute mode for a window.
 ///
 /// Enforced transition relation — proved in
@@ -1741,8 +1753,7 @@ const PANLL_TARGET: u32 = 4;
 ///
 /// Known limitation (B5): the gui backup lives in the webview JS global
 /// `window.__gossamer_gui_backup`, so page navigation while in tui/cli
-/// discards it; a later gui entry then just shows the navigated page. A real
-/// fix needs Zig-side DOM snapshot storage (deferred).
+/// discards it; a later gui entry shows the new document.
 ///
 /// Threading: registry lookups and the mode write hold registry_mutex; the
 /// mutex is NEVER held across platform.eval/groove_send. Two concurrent
@@ -1794,7 +1805,7 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
 
     switch (new_mode) {
         .gui => {
-            // Restore the webview from the backed-up HTML. Runs on EVERY gui
+            // Reveal the original live GUI. Runs on EVERY gui
             // entry (the JS is a no-op without a backup): panll_detach can
             // inherit a live backup (e.g. tui → panll_detach → gui), so
             // restoring only from the terminal modes provably leaks it — see
@@ -1802,8 +1813,11 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             const restore_js =
                 \\(function(){
                 \\  if(window.__gossamer_gui_backup){
-                \\    document.body.innerHTML=window.__gossamer_gui_backup;
-                \\    document.body.style.margin='';
+                \\    var saved=window.__gossamer_gui_backup;
+                \\    saved.view.remove();
+                \\    saved.body.style.setProperty('display',saved.display,saved.priority);
+                \\    if(saved.focus && saved.focus.isConnected) saved.focus.focus({preventScroll:true});
+                \\    window.scrollTo(saved.x,saved.y);
                 \\    delete window.__gossamer_gui_backup;
                 \\  }
                 \\  window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'gui'});
@@ -1818,10 +1832,9 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             // TUI mode: walk the DOM, extract structured text, render with
             // ANSI-style colours using <span> tags. Preserves headings, links,
             // lists, tables, and code blocks as coloured/formatted text.
-            // Saves the original HTML for transmute back to GUI mode.
+            // The text view is a sibling of the live application body.
             const tui_js =
                 \\(function(){
-                \\  if(!window.__gossamer_gui_backup) window.__gossamer_gui_backup=document.body.innerHTML;
                 \\  var C={h1:'\x1b[1;36m',h2:'\x1b[1;33m',h3:'\x1b[1;35m',h4:'\x1b[33m',
                 \\    a:'\x1b[4;34m',code:'\x1b[32m',strong:'\x1b[1m',em:'\x1b[3m',
                 \\    li:'\x1b[37m',th:'\x1b[1;37m',td:'\x1b[37m',R:'\x1b[0m'};
@@ -1861,8 +1874,10 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
                 \\    .replace(/\x1b\[3m/g,'<span style="font-style:italic">')
                 \\    .replace(/\x1b\[37m/g,'<span style="color:#ddd">')
                 \\    .replace(/\x1b\[1;37m/g,'<span style="color:#fff;font-weight:bold">');
-                \\  document.body.innerHTML='<pre style="font:14px/1.5 monospace;background:#0d1117;color:#c9d1d9;padding:16px;margin:0;min-height:100vh;white-space:pre-wrap;word-wrap:break-word">'+html+'</pre>';
-                \\  document.body.style.margin='0';
+                \\  var view=document.createElement('pre');
+                \\  view.style.cssText='font:14px/1.5 monospace;background:#0d1117;color:#c9d1d9;padding:16px;margin:0;min-height:100vh;white-space:pre-wrap;word-wrap:break-word';
+                \\  view.innerHTML=html;
+            ++ show_text_view ++
                 \\  window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'tui'});
                 \\})();
             ;
@@ -1873,13 +1888,13 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
         },
         .cli => {
             // CLI mode: strip all markup, plain text only.
-            // Saves backup for transmute back to GUI.
             const cli_js =
                 \\(function(){
-                \\  if(!window.__gossamer_gui_backup) window.__gossamer_gui_backup=document.body.innerHTML;
                 \\  var text = document.body.innerText || document.body.textContent;
-                \\  document.body.innerHTML='<pre style="font:14px/1.5 monospace;background:#000;color:#ccc;padding:16px;margin:0;min-height:100vh;white-space:pre-wrap">'+text.replace(/</g,'&lt;')+'</pre>';
-                \\  document.body.style.margin='0';
+                \\  var view=document.createElement('pre');
+                \\  view.style.cssText='font:14px/1.5 monospace;background:#000;color:#ccc;padding:16px;margin:0;min-height:100vh;white-space:pre-wrap';
+                \\  view.textContent=text;
+            ++ show_text_view ++
                 \\  window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'cli'});
                 \\})();
             ;

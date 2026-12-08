@@ -113,6 +113,11 @@ to send a request to the native handler. The page displays
 `{"ok":true,"mode":"free"}`. Close the window using its title bar, then run
 `just hello` again. On WSLg, `GDK_BACKEND=x11 just hello` selects X11.
 
+On GTK, the open-frame *Transmute* button in the title bar opens a form chooser.
+Select *Text (TUI)* to see Hello as text. Open *Transmute* again and select
+*Graphical (GUI)*. The *Read window mode* button can now make another native
+request in the same window.
+
 To reuse the built CLI from the checkout, run
 `(cd examples/hello && ../../cli/zig-out/bin/gossamer run)`.
 The CLI reads the configuration and HTML from the example directory.

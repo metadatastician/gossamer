@@ -38,6 +38,8 @@ pub const WebviewState = struct {
     window: *c.GtkWidget,
     /// WebKitGTK web view widget
     webview: *c.GtkWidget,
+    /// GUI and TUI choices owned by the decorated window's Transmute popover.
+    transmute_choices: ?[2]*c.GtkWidget = null,
     /// Whether GTK has been initialised (process-global)
     gtk_initialized: bool,
     /// Horizontal paned container (webview left, groove dock right).
@@ -83,7 +85,6 @@ pub fn create(
     };
 
     // Configure window properties
-    c.gtk_window_set_title(@ptrCast(window), title);
     c.gtk_window_set_default_size(
         @ptrCast(window),
         @intCast(width),
@@ -91,6 +92,16 @@ pub fn create(
     );
     c.gtk_window_set_resizable(@ptrCast(window), @intFromBool(resizable));
     c.gtk_window_set_decorated(@ptrCast(window), @intFromBool(decorations));
+
+    if (decorations) {
+        // GTK requires the title bar to be installed before the window is realised.
+        const header = c.gtk_header_bar_new();
+        c.gtk_header_bar_set_show_close_button(@ptrCast(header), 1);
+        c.gtk_header_bar_set_has_subtitle(@ptrCast(header), 0);
+        c.gtk_window_set_titlebar(@ptrCast(window), header);
+    }
+
+    c.gtk_window_set_title(@ptrCast(window), title);
 
     if (min_width != 0 or min_height != 0 or max_width != 0 or max_height != 0) {
         var geometry: c.GdkGeometry = std.mem.zeroes(c.GdkGeometry);
@@ -363,8 +374,80 @@ pub fn destroy(state: *WebviewState) void {
     }
 }
 
-// Signal handler: called when the GTK window is destroyed.
+const shell = @import("main.zig");
+const frame_modes = [_]shell.TransmuteMode{ .gui, .tui };
+
+fn drawTransmuteIcon(area: *c.GtkWidget, cr: *c.cairo_t, _: ?*anyopaque) callconv(.c) c_int {
+    const style = c.gtk_widget_get_style_context(area);
+    var ink: c.GdkRGBA = undefined;
+    c.gtk_style_context_get_color(style, c.gtk_widget_get_state_flags(area), &ink);
+    c.gdk_cairo_set_source_rgba(cr, &ink);
+    const x: f64 = @floatFromInt(c.gtk_widget_get_allocated_width(area) - 16);
+    const y: f64 = @floatFromInt(c.gtk_widget_get_allocated_height(area) - 16);
+    c.cairo_translate(cr, x / 2, y / 2);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_SQUARE);
+    c.cairo_move_to(cr, 6, 2.5);
+    c.cairo_line_to(cr, 2.5, 2.5);
+    c.cairo_line_to(cr, 2.5, 13.5);
+    c.cairo_line_to(cr, 6, 13.5);
+    c.cairo_move_to(cr, 9.5, 2.5);
+    c.cairo_curve_to(cr, 14.5, 5, 14.5, 11, 9.5, 13.5);
+    c.cairo_stroke(cr);
+    return 0;
+}
+
+fn refreshTransmuteChoices(_: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
+    const current = std.meta.intToEnum(shell.TransmuteMode, shell.gossamer_transmute_get(@intFromPtr(handle))) catch null;
+    for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
+        const allowed = if (current) |old| shell.validTransition(old, mode) else false;
+        c.gtk_widget_set_sensitive(choice, @intFromBool(allowed));
+        c.g_object_set(choice, "active", @as(c_int, @intFromBool(current == mode)), @as(?[*:0]const u8, null));
+    }
+}
+
+fn chooseTransmuteMode(button: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
+    for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
+        if (button == choice) {
+            if (shell.gossamer_transmute(@intFromPtr(handle), @intFromEnum(mode)) == .ok) {
+                const popover = c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type());
+                c.gtk_popover_popdown(@ptrCast(popover));
+            }
+            return;
+        }
+    }
+}
+
+fn addTransmuteControl(header: *c.GtkWidget, handle: *GossamerHandle) void {
+    const button = c.gtk_menu_button_new();
+    const icon = c.gtk_drawing_area_new();
+    c.gtk_widget_set_size_request(icon, 16, 16);
+    _ = c.g_signal_connect_data(icon, "draw", @ptrCast(&drawTransmuteIcon), null, null, 0);
+    c.gtk_button_set_image(@ptrCast(button), icon);
+    c.gtk_button_set_always_show_image(@ptrCast(button), 1);
+    c.gtk_widget_set_tooltip_text(button, "Transmute — change window form");
+    c.atk_object_set_name(c.gtk_widget_get_accessible(button), "Transmute");
+
+    const popover = c.gtk_popover_new(button);
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    var choices: [2]*c.GtkWidget = undefined;
+    for (&choices, [_][*:0]const u8{ "Graphical (GUI)", "Text (TUI)" }) |*choice, label| {
+        choice.* = c.gtk_model_button_new().?;
+        c.g_object_set(choice.*, "text", label, "role", @as(c_int, c.GTK_BUTTON_ROLE_RADIO), @as(?[*:0]const u8, null));
+        _ = c.g_signal_connect_data(choice.*, "clicked", @ptrCast(&chooseTransmuteMode), handle, null, 0);
+        c.gtk_container_add(@ptrCast(box), choice.*);
+    }
+    handle.webview.transmute_choices = choices;
+    c.gtk_container_add(@ptrCast(popover), box);
+    c.gtk_widget_show_all(box);
+    _ = c.g_signal_connect_data(popover, "show", @ptrCast(&refreshTransmuteChoices), handle, null, 0);
+    c.gtk_menu_button_set_popover(@ptrCast(button), popover);
+    c.gtk_header_bar_pack_end(@ptrCast(header), button);
+    c.gtk_widget_show_all(button);
+}
+
 pub fn attachLifecycle(handle: *GossamerHandle) void {
+    if (c.gtk_window_get_titlebar(@ptrCast(handle.webview.window))) |header| addTransmuteControl(header, handle);
     _ = c.g_signal_connect_data(handle.webview.window, "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
 }
 

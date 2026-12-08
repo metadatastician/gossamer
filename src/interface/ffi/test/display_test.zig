@@ -696,6 +696,64 @@ test "display: transmute gui -> tui -> gui -> cli -> gui round-trip" {
     gossamer_destroy(ptr);
 }
 
+// Await an actual WebKit -> native call after each rendered transition.
+fn expectTransmuteReply(expected: []const u8) !void {
+    const start = std.time.milliTimestamp();
+    while (!capture.fired and std.time.milliTimestamp() - start < 10000) {
+        _ = g_main_context_iteration(null, 0);
+        std.Thread.sleep(2 * std.time.ns_per_ms);
+    }
+    if (!capture.fired) {
+        std.debug.print("Timed out waiting for WebKit IPC {s}\n", .{expected});
+        return error.MissingTransmuteReply;
+    }
+    try testing.expectEqualStrings(expected, capture.buf[0..capture.len]);
+    capture = .{};
+}
+
+test "display: Transmute restores a live GUI button after each text mode" {
+    if (!displayAvailable()) return error.SkipZigTest;
+    capture = .{};
+    const handle = gossamer_create("Live Transmute", 400, 300, 1, 1, 0) orelse return error.WindowCreateFailed;
+    const ptr = handleToU64(handle);
+    defer gossamer_destroy(ptr);
+    try testing.expect(gossamer_registry_add(ptr) != 0);
+    const channel = gossamer_channel_open(ptr);
+    try testing.expect(channel != 0);
+    defer gossamer_channel_close(channel);
+    try testing.expectEqual(Result.ok, gossamer_channel_bind(channel, "observe", &echoCaptureCallback, null));
+
+    const html =
+        \\<!doctype html><html><body style="display:flex!important"><button>Hello</button><script>
+        \\const button = document.querySelector('button');
+        \\let clicks = 0;
+        \\button.addEventListener('click', () => window.__gossamer_invoke('observe', {clicks: ++clicks}));
+        \\function clickWhenReady() {
+        \\    if (window.__gossamer_invoke) button.click();
+        \\    else setTimeout(clickWhenReady, 10);
+        \\}
+        \\window.addEventListener('load', clickWhenReady);
+        \\</script></body></html>
+    ;
+    try testing.expectEqual(Result.ok, gossamer_load_html(ptr, html));
+    try expectTransmuteReply("{\"clicks\":1}");
+
+    for ([_]c_int{ 1, 2 }, [_][]const u8{ "{\"clicks\":2}", "{\"clicks\":3}" }) |mode, reply| {
+        try testing.expectEqual(Result.ok, gossamer_transmute(ptr, mode));
+        try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+            \\window.__gossamer_invoke('observe', {textVisible:
+            \\    !button.getClientRects().length && !!document.querySelector('pre').getClientRects().length});
+        ));
+        try expectTransmuteReply("{\"textVisible\":true}");
+        try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
+        try testing.expectEqual(Result.ok, gossamer_eval(ptr,
+            \\if (getComputedStyle(document.body).display === 'flex' && !document.querySelector('pre'))
+            \\    document.querySelector('button').click();
+        ));
+        try expectTransmuteReply(reply);
+    }
+}
+
 test "display: illegal transmute rejected on a real window" {
     if (!displayAvailable()) {
         std.debug.print("SKIP: no display server available\n", .{});
