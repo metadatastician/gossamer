@@ -1063,6 +1063,8 @@ pub export fn gossamer_guard_set(handle_ptr: u64, mode: c_int) Result {
     }
 
     handle.guard = new_mode;
+    if (@hasDecl(platform, "setReadOnly") and (new_mode == .read_only or old_mode == .read_only))
+        platform.setReadOnly(&handle.webview, new_mode == .read_only);
 
     // Emit a JS event so the frontend can update its UI (e.g. show a lock icon)
     const event_js = switch (new_mode) {

@@ -141,6 +141,10 @@ Open the Transmute button in the title bar to choose a destination:
   `{"ok":true,"window_id":N}` for the requested window. If it is unavailable,
   the chooser reports that and restores the previous form.
 
+Choose *Read-Only* to freeze input to the page. To use the controls again,
+click *Exit read-only* on the left of the GTK title bar or press Ctrl+Shift+U
+with the window focused. *Get Mode* then reports `free`.
+
 === Install the Ephapax/Wasm CLI
 
 [source,bash]

@@ -528,22 +528,38 @@ fn groupApplyHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]c
 /// IPC handler: broadcast an event to all windows.
 /// JS: gossamer.broadcast({event: "data_updated", payload: {...}})
 fn broadcastHandler(payload: [*:0]const u8, _: ?*anyopaque) callconv(.c) [*:0]const u8 {
-    const payload_slice = std.mem.span(payload);
-    const event = extractSimpleJsonField(payload_slice, "event") orelse return "{\"ok\":false,\"error\":\"missing event\"}";
-    const data = extractSimpleJsonField(payload_slice, "payload") orelse "{}";
+    const Message = struct { event: []const u8, payload: std.json.Value = .null };
+    const allocator = std.heap.c_allocator;
+    const message = std.json.parseFromSlice(Message, allocator, std.mem.span(payload), .{ .ignore_unknown_fields = true }) catch
+        return "{\"ok\":false,\"error\":\"invalid broadcast\"}";
+    defer message.deinit();
+    const event = message.value.event;
+    if (event.len == 0 or event.len >= 256 or std.mem.indexOfScalar(u8, event, 0) != null)
+        return "{\"ok\":false,\"error\":\"invalid event name\"}";
 
+    // Older callers pass a JSON string; newer callers send structured data.
+    var data_buf: [2048]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&data_buf);
+    const data = switch (message.value.payload) {
+        .string => |value| value,
+        .null => "{}",
+        else => blk: {
+            std.json.Stringify.value(message.value.payload, .{}, &writer) catch
+                return "{\"ok\":false,\"error\":\"payload too large\"}";
+            break :blk writer.buffered();
+        },
+    };
+    if (data.len >= data_buf.len or std.mem.indexOfScalar(u8, data, 0) != null)
+        return "{\"ok\":false,\"error\":\"invalid broadcast data\"}";
+    if (message.value.payload == .string or message.value.payload == .null)
+        @memcpy(data_buf[0..data.len], data);
+    data_buf[data.len] = 0;
     var event_buf: [256]u8 = undefined;
-    if (event.len >= event_buf.len) return "{\"ok\":false,\"error\":\"event name too long\"}";
     @memcpy(event_buf[0..event.len], event);
     event_buf[event.len] = 0;
 
-    var data_buf: [2048]u8 = undefined;
-    if (data.len >= data_buf.len) return "{\"ok\":false,\"error\":\"payload too large\"}";
-    @memcpy(data_buf[0..data.len], data);
-    data_buf[data.len] = 0;
-
-    const count = gossamer_broadcast(event_buf[0..event.len :0], data_buf[0..data.len :0]);
-    _ = count;
+    if (gossamer_broadcast(event_buf[0..event.len :0], data_buf[0..data.len :0]) == 0)
+        return "{\"ok\":false,\"error\":\"no window accepted the broadcast\"}";
     return "{\"ok\":true}";
 }
 

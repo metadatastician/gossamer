@@ -322,14 +322,6 @@
       guardEl.className = 'guard-' + mode;
     }
 
-    // Listen for guard changes from native side
-    if (window.__gossamer_on) {
-      window.__gossamer_on('guard_changed', function(data) {
-        if (data && data.mode) updateGuardUI(data.mode);
-        log('Guard changed to: ' + data.mode, 'info');
-      });
-    }
-
     // Basic controls
     function doHide() {
       call('window_hide');
@@ -362,7 +354,12 @@
     function doBroadcast() { call('broadcast', { event: 'test_ping', payload: '{"from":"window-controls-demo"}' }); }
 
     // Listen for broadcast events
-    if (window.__gossamer_on) {
+    window.addEventListener('load', function () {
+      if (!window.__gossamer_on) return;
+      window.__gossamer_on('guard_changed', function(data) {
+        if (data && data.mode) updateGuardUI(data.mode);
+        log('Guard changed to: ' + data.mode, 'info');
+      });
       window.__gossamer_on('test_ping', function(data) {
         log('Received broadcast: ' + JSON.stringify(data), 'info');
       });
@@ -374,7 +371,7 @@
         guardEl.offsetHeight; // reflow
         guardEl.style.animation = 'flash 0.3s ease 3';
       });
-    }
+    });
   </script>
 </body>
 </html>
