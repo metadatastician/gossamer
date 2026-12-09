@@ -737,10 +737,12 @@ test "transmute panll_attach without PanLL fails and does not record mode" {
     try testing.expect(id > 0);
     defer gossamer.gossamer_registry_remove(hptr);
 
-    // gui -> panll_attach is LEGAL, but attach ACQUIRES an external panel
-    // slot: with no PanLL groove connected (headless — groove target 4 is
-    // not_found, send fails fast, no network), the call must fail and the
-    // stored mode must stay gui (B2: mode never desyncs from reality).
+    // Cancel the wire exchange before it can send to any locally running host.
+    // A failed acquisition must preserve GUI, including on developer desktops.
+    var cancelled = std.atomic.Value(bool).init(true);
+    const previous = gossamer.groove.wire_cancel;
+    gossamer.groove.wire_cancel = &cancelled;
+    defer gossamer.groove.wire_cancel = previous;
     try testing.expectEqual(Result.@"error", gossamer.gossamer_transmute(hptr, 4));
     try testing.expectEqual(@as(c_int, 0), gossamer.gossamer_transmute_get(hptr));
 }

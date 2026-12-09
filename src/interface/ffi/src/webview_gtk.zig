@@ -38,8 +38,9 @@ pub const WebviewState = struct {
     window: *c.GtkWidget,
     /// WebKitGTK web view widget
     webview: *c.GtkWidget,
-    /// GUI and TUI choices owned by the decorated window's Transmute popover.
-    transmute_choices: ?[2]*c.GtkWidget = null,
+    /// Presentation choices owned by the decorated window's Transmute popover.
+    transmute_choices: ?[frame_modes.len]*c.GtkWidget = null,
+    transmute_feedback: ?*c.GtkWidget = null,
     /// Whether GTK has been initialised (process-global)
     gtk_initialized: bool,
     /// Horizontal paned container (webview left, groove dock right).
@@ -375,7 +376,7 @@ pub fn destroy(state: *WebviewState) void {
 }
 
 const shell = @import("main.zig");
-const frame_modes = [_]shell.TransmuteMode{ .gui, .tui };
+const frame_modes = [_]shell.TransmuteMode{ .cli, .tui, .gui, .panll_attach };
 
 fn drawTransmuteIcon(area: *c.GtkWidget, cr: *c.cairo_t, _: ?*anyopaque) callconv(.c) c_int {
     const style = c.gtk_widget_get_style_context(area);
@@ -399,23 +400,48 @@ fn drawTransmuteIcon(area: *c.GtkWidget, cr: *c.cairo_t, _: ?*anyopaque) callcon
 
 fn refreshTransmuteChoices(_: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
     const current = std.meta.intToEnum(shell.TransmuteMode, shell.gossamer_transmute_get(@intFromPtr(handle))) catch null;
+    c.gtk_widget_hide(handle.webview.transmute_feedback.?);
     for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
-        const allowed = if (current) |old| shell.validTransition(old, mode) else false;
-        c.gtk_widget_set_sensitive(choice, @intFromBool(allowed));
+        c.gtk_widget_set_sensitive(choice, @intFromBool(current != null));
         c.g_object_set(choice, "active", @as(c_int, @intFromBool(current == mode)), @as(?[*:0]const u8, null));
     }
 }
 
+// The chooser selects destinations. The ABI still enforces each individual edge.
+fn selectFrameMode(handle: *GossamerHandle, target: shell.TransmuteMode) bool {
+    const id = @intFromPtr(handle);
+    var current = std.meta.intToEnum(shell.TransmuteMode, shell.gossamer_transmute_get(id)) catch return false;
+    const previous = current;
+    if (current == target) return true;
+    if (current == .panll_attach) {
+        if (shell.gossamer_transmute(id, @intFromEnum(shell.TransmuteMode.panll_detach)) != .ok) return false;
+        current = .panll_detach;
+    }
+    if (!shell.validTransition(current, target)) {
+        if (shell.gossamer_transmute(id, @intFromEnum(shell.TransmuteMode.gui)) != .ok) return false;
+    }
+    if (shell.gossamer_transmute(id, @intFromEnum(target)) == .ok) return true;
+    if (previous == .cli or previous == .tui) _ = shell.gossamer_transmute(id, @intFromEnum(previous));
+    return false;
+}
+
 fn chooseTransmuteMode(button: *c.GtkWidget, handle: *GossamerHandle) callconv(.c) void {
     for (handle.webview.transmute_choices.?, frame_modes) |choice, mode| {
-        if (button == choice) {
-            if (shell.gossamer_transmute(@intFromPtr(handle), @intFromEnum(mode)) == .ok) {
-                const popover = c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type());
-                c.gtk_popover_popdown(@ptrCast(popover));
-                c.gtk_widget_grab_focus(handle.webview.webview);
-            }
-            return;
+        if (button != choice) continue;
+        const popover = c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type());
+        if (selectFrameMode(handle, mode)) {
+            c.gtk_popover_popdown(@ptrCast(popover));
+            c.gtk_widget_grab_focus(handle.webview.webview);
+        } else {
+            refreshTransmuteChoices(popover.?, handle);
+            const feedback = handle.webview.transmute_feedback.?;
+            c.gtk_label_set_text(@ptrCast(feedback), if (mode == .panll_attach)
+                "PanLL did not confirm attachment. Check the local PanLL host on port 8000."
+            else
+                "Unable to switch this window.");
+            c.gtk_widget_show(feedback);
         }
+        return;
     }
 }
 
@@ -431,13 +457,19 @@ fn addTransmuteControl(header: *c.GtkWidget, handle: *GossamerHandle) void {
 
     const popover = c.gtk_popover_new(button);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    var choices: [2]*c.GtkWidget = undefined;
-    for (&choices, [_][*:0]const u8{ "Graphical (GUI)", "Text (TUI)" }) |*choice, label| {
+    var choices: [frame_modes.len]*c.GtkWidget = undefined;
+    for (&choices, [_][*:0]const u8{ "Command line (CLI)", "Text (TUI)", "Graphical (GUI)", "PanLL" }) |*choice, label| {
         choice.* = c.gtk_model_button_new().?;
         c.g_object_set(choice.*, "text", label, "role", @as(c_int, c.GTK_BUTTON_ROLE_RADIO), @as(?[*:0]const u8, null));
         _ = c.g_signal_connect_data(choice.*, "clicked", @ptrCast(&chooseTransmuteMode), handle, null, 0);
         c.gtk_container_add(@ptrCast(box), choice.*);
     }
+    const feedback = c.gtk_label_new(null);
+    c.gtk_label_set_line_wrap(@ptrCast(feedback), 1);
+    c.gtk_label_set_max_width_chars(@ptrCast(feedback), 32);
+    c.gtk_widget_set_no_show_all(feedback, 1);
+    c.gtk_container_add(@ptrCast(box), feedback);
+    handle.webview.transmute_feedback = feedback;
     handle.webview.transmute_choices = choices;
     c.gtk_container_add(@ptrCast(popover), box);
     c.gtk_widget_show_all(box);
