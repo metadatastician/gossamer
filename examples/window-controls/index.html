@@ -20,6 +20,7 @@
   <meta charset="UTF-8">
   <title>Gossamer Window Management</title>
   <style>
+    #command-line { display: none; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: system-ui, -apple-system, sans-serif;
@@ -144,6 +145,23 @@
       50% { opacity: 0.2; transform: scale(1.15); }
     }
   </style>
+  <style data-gossamer-tui media="not all">
+    body { font: 1rem/1.45 monospace; color: #d9e2e8; background: #101820; align-items: flex-start; }
+    h1 { font: bold 1.15rem monospace; color: #77e1de; background: none; -webkit-text-fill-color: currentColor; }
+    h2 { color: #77e1de; }
+    .controls { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .inline-row { flex-basis: 100%; }
+    .controls button, .inline-row input { font: inherit; color: #ffdc78; background: #182630; border: 1px solid #52616c; border-radius: 0; padding: .2em .5em; }
+    :focus-visible { outline: 2px solid #ffdc78; outline-offset: 2px; }
+  </style>
+  <style data-gossamer-cli media="not all">
+    body { display: block; font: 1rem/1.5 monospace; color: #e1e9e6; background: #101513; }
+    h1 { font: bold 1.15rem monospace; color: #a2dfbe; background: none; -webkit-text-fill-color: currentColor; }
+    .section, .subtitle { display: none; }
+    #command-line { display: block; margin-top: 1em; }
+    #command-line input { background: transparent; color: inherit; font: inherit; border: none; border-bottom: 1px solid #85958b; width: min(36em, 85%); }
+    #log { max-height: 55vh; font: inherit; }
+  </style>
 </head>
 <body>
   <h1>Window Management</h1>
@@ -224,6 +242,10 @@
     </div>
   </div>
 
+  <form id="command-line">
+    <p>Commands: help, mode, guard, resize, title</p>
+    <label>Command &gt; <input id="command" autocomplete="off" spellcheck="false"></label>
+  </form>
   <div id="log"><span class="info">Ready. 18 window management operations available.</span></div>
 
   <script>
@@ -254,6 +276,38 @@
       }
     }
 
+    document.getElementById('command-line').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const input = document.getElementById('command');
+      const line = input.value.trim();
+      if (!line) return;
+      input.value = '';
+      log('> ' + line, 'info');
+      const [verb, ...args] = line.split(/\s+/);
+      switch (verb) {
+        case 'mode':
+          if (args.length === 0) return guardGet();
+          break;
+        case 'guard':
+          if (args.length === 1 && ['free', 'locked', 'read_only'].includes(args[0])) return guardSet(args[0]);
+          break;
+        case 'resize': {
+          const [width, height] = args.map(Number);
+          if (args.length === 2 && Number.isInteger(width) && width >= 200 && width <= 3840 &&
+              Number.isInteger(height) && height >= 200 && height <= 2160)
+            return call('window_resize', { width, height });
+          break;
+        }
+        case 'title':
+          if (args.length) return call('window_set_title', { title: line.slice(verb.length).trim() });
+          break;
+        case 'help':
+          log('mode | guard free|locked|read_only | resize WIDTH HEIGHT | title TEXT', 'info');
+          return;
+      }
+      log('Unknown command or invalid arguments. Type help for usage.', 'err');
+    });
+
     // Guard
     async function guardSet(mode) {
       var r = await call('window_guard_set', { mode: mode });
@@ -266,14 +320,6 @@
     function updateGuardUI(mode) {
       guardEl.textContent = mode.toUpperCase();
       guardEl.className = 'guard-' + mode;
-    }
-
-    // Listen for guard changes from native side
-    if (window.__gossamer_on) {
-      window.__gossamer_on('guard_changed', function(data) {
-        if (data && data.mode) updateGuardUI(data.mode);
-        log('Guard changed to: ' + data.mode, 'info');
-      });
     }
 
     // Basic controls
@@ -308,7 +354,12 @@
     function doBroadcast() { call('broadcast', { event: 'test_ping', payload: '{"from":"window-controls-demo"}' }); }
 
     // Listen for broadcast events
-    if (window.__gossamer_on) {
+    window.addEventListener('load', function () {
+      if (!window.__gossamer_on) return;
+      window.__gossamer_on('guard_changed', function(data) {
+        if (data && data.mode) updateGuardUI(data.mode);
+        log('Guard changed to: ' + data.mode, 'info');
+      });
       window.__gossamer_on('test_ping', function(data) {
         log('Received broadcast: ' + JSON.stringify(data), 'info');
       });
@@ -320,7 +371,7 @@
         guardEl.offsetHeight; // reflow
         guardEl.style.animation = 'flash 0.3s ease 3';
       });
-    }
+    });
   </script>
 </body>
 </html>

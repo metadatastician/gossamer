@@ -1063,6 +1063,8 @@ pub export fn gossamer_guard_set(handle_ptr: u64, mode: c_int) Result {
     }
 
     handle.guard = new_mode;
+    if (@hasDecl(platform, "setReadOnly") and (new_mode == .read_only or old_mode == .read_only))
+        platform.setReadOnly(&handle.webview, new_mode == .read_only);
 
     // Emit a JS event so the frontend can update its UI (e.g. show a lock icon)
     const event_js = switch (new_mode) {
@@ -1717,9 +1719,6 @@ pub fn validTransition(old: TransmuteMode, new: TransmuteMode) bool {
 /// slice, so it must outlive the call; threadlocal like last_error itself).
 threadlocal var transmute_err_buf: [96]u8 = undefined;
 
-/// PanLL's well-known groove target (groove.zig targets[4]: "panll", port 8000).
-const PANLL_TARGET: u32 = 4;
-
 // Keep the GUI connected to its document while showing the derived text view.
 // Recreating the body from HTML loses listeners, live inputs and embedded frames.
 const show_text_view =
@@ -1730,6 +1729,21 @@ const show_text_view =
     \\  body.after(view);
     \\  body.style.setProperty('display','none','important');
     \\  window.scrollTo(0,0);
+;
+
+const activate_live_form =
+    \\  var stylesheet=document.querySelector('style[data-gossamer-'+mode+']');
+    \\  if(stylesheet){
+    \\    var body=document.body;
+    \\    window.__gossamer_gui_backup={body:body,stylesheet:stylesheet,media:stylesheet.media,
+    \\      tabIndex:body.getAttribute('tabindex'),focus:document.activeElement,x:window.scrollX,y:window.scrollY};
+    \\    stylesheet.media='all';
+    \\    body.setAttribute('tabindex','-1');
+    \\    body.focus({preventScroll:true});
+    \\    window.scrollTo(0,0);
+    \\    window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:mode});
+    \\    return;
+    \\  }
 ;
 
 /// Set the transmute mode for a window.
@@ -1841,18 +1855,8 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             // The text view is a sibling of the live application body.
             const tui_js =
                 \\(function(){
-                \\  var stylesheet=document.querySelector('style[data-gossamer-tui]');
-                \\  if(stylesheet){
-                \\    var body=document.body;
-                \\    window.__gossamer_gui_backup={body:body,stylesheet:stylesheet,media:stylesheet.media,
-                \\      tabIndex:body.getAttribute('tabindex'),focus:document.activeElement,x:window.scrollX,y:window.scrollY};
-                \\    stylesheet.media='all';
-                \\    body.setAttribute('tabindex','-1');
-                \\    body.focus({preventScroll:true});
-                \\    window.scrollTo(0,0);
-                \\    window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'tui'});
-                \\    return;
-                \\  }
+                \\  var mode='tui';
+            ++ activate_live_form ++
                 \\  var C={h1:'\x1b[1;36m',h2:'\x1b[1;33m',h3:'\x1b[1;35m',h4:'\x1b[33m',
                 \\    a:'\x1b[4;34m',code:'\x1b[32m',strong:'\x1b[1m',em:'\x1b[3m',
                 \\    li:'\x1b[37m',th:'\x1b[1;37m',td:'\x1b[37m',R:'\x1b[0m'};
@@ -1908,6 +1912,8 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             // CLI mode: strip all markup, plain text only.
             const cli_js =
                 \\(function(){
+                \\  var mode='cli';
+            ++ activate_live_form ++
                 \\  var text = document.body.innerText || document.body.textContent;
                 \\  var view=document.createElement('pre');
                 \\  view.style.cssText='font:14px/1.5 monospace;background:#000;color:#ccc;padding:16px;margin:0;min-height:100vh;white-space:pre-wrap';
@@ -1936,27 +1942,8 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             };
         },
         .panll_attach => {
-            // Send a groove registration to PanLL (target 4 = "panll",
-            // well-known port 8000 — groove.zig targets[4]; 4040 is
-            // gossamer's OWN devUrl port and was previously misnamed here).
-            // Message: {"action":"attach","window_id":N,"source":"gossamer"}
-            // Attach ACQUIRES an external panel slot, so the send must
-            // succeed — otherwise the stored mode would claim an attachment
-            // that never happened (B2).
-            var msg_buf: [256]u8 = undefined;
-            const wid = handle.window_id;
-            const msg = std.fmt.bufPrint(
-                &msg_buf,
-                "{{\"action\":\"attach\",\"window_id\":{d},\"source\":\"gossamer\"}}",
-                .{wid},
-            ) catch {
-                setError("Transmute: PanLL attach message formatting failed");
-                return .@"error";
-            };
-            msg_buf[msg.len] = 0;
-            const msg_z: [*:0]const u8 = msg_buf[0..msg.len :0];
-            if (@import("groove.zig").gossamer_groove_send(PANLL_TARGET, msg_z) != 0) {
-                setError("Transmute: PanLL attach failed — groove send to target 4 (panll, port 8000) rejected");
+            if (!@import("groove.zig").panllMessage(.attach, handle.window_id)) {
+                setError("Transmute: PanLL attach failed — host did not acknowledge the window");
                 return .@"error";
             }
             // Local JS notify is best-effort: the attach itself succeeded.
@@ -1973,18 +1960,7 @@ pub export fn gossamer_transmute(handle_ptr: u64, mode: c_int) Result {
             // if PanLL is dead, failing here would trap the window in
             // panll_attach forever (violating everyModeHasExit in the
             // proof). The mode is recorded regardless.
-            var msg_buf: [256]u8 = undefined;
-            const wid = handle.window_id;
-            const msg = std.fmt.bufPrint(
-                &msg_buf,
-                "{{\"action\":\"detach\",\"window_id\":{d},\"source\":\"gossamer\"}}",
-                .{wid},
-            ) catch "";
-            if (msg.len > 0) {
-                msg_buf[msg.len] = 0;
-                const msg_z: [*:0]const u8 = msg_buf[0..msg.len :0];
-                _ = @import("groove.zig").gossamer_groove_send(PANLL_TARGET, msg_z);
-            }
+            _ = @import("groove.zig").panllMessage(.detach, handle.window_id);
             const detach_js =
                 \\(function(){
                 \\  window.__gossamer_emit&&window.__gossamer_emit('transmuted',{mode:'panll_detach'});
@@ -3689,6 +3665,8 @@ fn u64FromPtr(ptr: anytype) u64 {
 fn cleanup(handle: *GossamerHandle) void {
     if (!handle.initialized) return;
 
+    if (gossamer_transmute_get(u64FromPtr(handle)) == @intFromEnum(TransmuteMode.panll_attach))
+        _ = @import("groove.zig").panllMessage(.detach, handle.window_id);
     gossamer_registry_remove(u64FromPtr(handle));
     gossamer_tray_clear_window();
 

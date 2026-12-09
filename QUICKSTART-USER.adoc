@@ -126,6 +126,25 @@ To reuse the built CLI from the checkout, run
 `(cd examples/hello && ../../cli/zig-out/bin/gossamer run)`.
 The CLI reads the configuration and HTML from the example directory.
 
+=== Try all four forms in Window Controls (GTK)
+
+Build with `just build-cli`, then run
+`(cd examples/window-controls && ../../cli/zig-out/bin/gossamer run)`.
+Open the Transmute button in the title bar to choose a destination:
+
+* *Command line (CLI)* accepts Window Controls commands. Try `mode` or `help`.
+* *Text (TUI)* keeps the buttons and fields keyboard-accessible.
+* *Graphical (GUI)* returns to the original dashboard and its activity log.
+* *PanLL* requests attachment from a local PanLL host on port 8000. The host
+  must advertise active `panel-ui` in its Groove manifest and acknowledge
+  `POST /.well-known/groove/message` with HTTP 204 or HTTP 200 and
+  `{"ok":true,"window_id":N}` for the requested window. If it is unavailable,
+  the chooser reports that and restores the previous form.
+
+Choose *Read-Only* to freeze input to the page. To use the controls again,
+click *Exit read-only* on the left of the GTK title bar or press Ctrl+Shift+U
+with the window focused. *Get Mode* then reports `free`.
+
 === Install the Ephapax/Wasm CLI
 
 [source,bash]

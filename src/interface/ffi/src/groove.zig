@@ -247,26 +247,77 @@ pub export fn gossamer_groove_send(target_id: u32, msg_ptr: [*:0]const u8) callc
 
     const msg_body = msg_ptr[0..msg_len];
 
-    // Build and send HTTP POST, with optional HMAC signature header.
     var header_buf: [768]u8 = undefined;
-    const sig = computeHmac(msg_body);
-    const header = if (sig) |s|
-        std.fmt.bufPrint(&header_buf, "POST /.well-known/groove/message HTTP/1.0\r\n" ++
-            "Host: localhost\r\n" ++
-            "Content-Type: application/json\r\n" ++
-            "Content-Length: {d}\r\n" ++
-            "X-Groove-Signature: {s}\r\n" ++
-            "Connection: close\r\n\r\n", .{ msg_len, s }) catch return 1
-    else
-        std.fmt.bufPrint(&header_buf, "POST /.well-known/groove/message HTTP/1.0\r\n" ++
-            "Host: localhost\r\n" ++
-            "Content-Type: application/json\r\n" ++
-            "Content-Length: {d}\r\n" ++
-            "Connection: close\r\n\r\n", .{msg_len}) catch return 1;
+    const header = messageHeader(&header_buf, msg_body) orelse return 1;
     stream.writeAll(header) catch return 1;
     stream.writeAll(msg_body) catch return 1;
 
     return 0;
+}
+
+fn messageHeader(buf: []u8, msg_body: []const u8) ?[]const u8 {
+    const sig = computeHmac(msg_body);
+    return if (sig) |s|
+        std.fmt.bufPrint(buf, "POST /.well-known/groove/message HTTP/1.0\r\n" ++
+            "Host: localhost\r\n" ++
+            "Content-Type: application/json\r\n" ++
+            "Content-Length: {d}\r\n" ++
+            "X-Groove-Signature: {s}\r\n" ++
+            "Connection: close\r\n\r\n", .{ msg_body.len, s }) catch null
+    else
+        std.fmt.bufPrint(buf, "POST /.well-known/groove/message HTTP/1.0\r\n" ++
+            "Host: localhost\r\n" ++
+            "Content-Type: application/json\r\n" ++
+            "Content-Length: {d}\r\n" ++
+            "Connection: close\r\n\r\n", .{msg_body.len}) catch null;
+}
+
+/// The desktop may attach before running mesh discovery. Send directly to
+/// PanLL's registered port with the same message signing and a bounded wait.
+pub fn panllMessage(action: enum { attach, detach }, window_id: u32) bool {
+    if (refuseTlsPlaintext()) return false;
+    const budget = wire_budget_ms;
+    wire_budget_ms = @min(budget, 500);
+    defer wire_budget_ms = budget;
+    var buf: [MAX_RESPONSE]u8 = undefined;
+    const port = targets[4].port;
+    const manifest = httpExchange(port, "GET /.well-known/groove HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n", "", &buf) orelse return false;
+    if (parseStatusCode(manifest) != 200) return false;
+    const manifest_body = responseBody(manifest) orelse return false;
+    const service = std.json.parseFromSlice(struct { service_id: []const u8 }, std.heap.page_allocator, manifest_body, .{ .ignore_unknown_fields = true }) catch return false;
+    defer service.deinit();
+    if (!std.mem.eql(u8, service.value.service_id, "panll")) return false;
+    const discovery = Discovery.parse(std.heap.page_allocator, manifest_body) catch return false;
+    if (discovery.mode != .active or !discovery.has("panel-ui")) return false;
+
+    var body_buf: [128]u8 = undefined;
+    const body = std.fmt.bufPrint(&body_buf, "{{\"action\":\"{s}\",\"window_id\":{d},\"source\":\"gossamer\"}}", .{ @tagName(action), window_id }) catch return false;
+    var header_buf: [768]u8 = undefined;
+    const header = messageHeader(&header_buf, body) orelse return false;
+    const response = httpExchange(port, header, body, &buf) orelse return false;
+    return panelAcknowledged(response, window_id);
+}
+
+fn panelAcknowledged(response: []const u8, window_id: u32) bool {
+    const body = responseBody(response) orelse return false;
+    return switch (parseStatusCode(response) orelse return false) {
+        204 => true,
+        200 => blk: {
+            const reply = std.json.parseFromSlice(struct { ok: bool, window_id: u32 }, std.heap.page_allocator, body, .{ .ignore_unknown_fields = true }) catch return false;
+            defer reply.deinit();
+            break :blk reply.value.ok and reply.value.window_id == window_id;
+        },
+        else => false,
+    };
+}
+
+test "panel attachment requires a completed action for the requested window" {
+    try std.testing.expect(panelAcknowledged("HTTP/1.0 204 No Content\r\n\r\n", 2));
+    try std.testing.expect(panelAcknowledged("HTTP/1.0 200 OK\r\n\r\n{\"ok\":true,\"window_id\":2}", 2));
+    try std.testing.expect(!panelAcknowledged("HTTP/1.0 200 OK\r\n\r\n{\"ok\":true,\"window_id\":3}", 2));
+    try std.testing.expect(!panelAcknowledged("HTTP/1.0 200 OK\r\n\r\n<html>PanLL</html>", 2));
+    try std.testing.expect(!panelAcknowledged("HTTP/1.0 202 Accepted\r\n\r\n", 2));
+    try std.testing.expect(!panelAcknowledged("HTTP/1.0 404 Not Found\r\n\r\n", 2));
 }
 
 /// Receive a pending message from a grooved service.

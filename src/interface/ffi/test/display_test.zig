@@ -652,6 +652,28 @@ extern fn gossamer_activity_get(handle_ptr: u64) c_int;
 extern fn gossamer_raise(handle_ptr: u64) Result;
 extern fn gossamer_lower(handle_ptr: u64) Result;
 
+extern fn gtk_widget_get_visible(widget: *anyopaque) c_int;
+extern fn gtk_widget_is_sensitive(widget: *anyopaque) c_int;
+extern fn gtk_button_clicked(button: *anyopaque) void;
+
+test "display: read-only can be released from the decorated GTK frame" {
+    if (!uses_gtk or !displayAvailable()) return error.SkipZigTest;
+    const handle = gossamer_create("Read-only recovery", 480, 320, 1, 1, 0) orelse return error.WindowCreationFailed;
+    const ptr = handleToU64(handle);
+    defer gossamer_destroy(ptr);
+    try expectPageLoad(handle, gossamer_load_html(ptr, "<button>Read mode</button>"));
+    const release = handle.webview.exit_read_only orelse return error.MissingReleaseButton;
+    try testing.expect(gtk_widget_get_visible(release) == 0);
+    try testing.expectEqual(Result.ok, gossamer_guard_set(ptr, 2));
+    try testing.expect(gtk_widget_get_visible(release) != 0);
+    try testing.expect(gtk_widget_is_sensitive(release) != 0);
+    try testing.expect(gtk_widget_is_sensitive(handle.webview.webview) == 0);
+    gtk_button_clicked(release);
+    try testing.expectEqual(@as(c_int, 0), gossamer_guard_get(ptr));
+    try testing.expect(gtk_widget_get_visible(release) == 0);
+    try testing.expect(gtk_widget_is_sensitive(handle.webview.webview) != 0);
+}
+
 test "display: guard set/get cycle — locked blocks close/resize/minimize" {
     if (!displayAvailable()) {
         std.debug.print("SKIP: no display server available\n", .{});
