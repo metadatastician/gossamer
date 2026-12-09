@@ -183,7 +183,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install packaging tools
-        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth openbox wmctrl xdotool dbus-x11
+        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth openbox wmctrl xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
@@ -217,16 +217,35 @@ jobs:
           just package-deb
           just package-rpm
 
-      - name: Exercise the installed Debian desktop runner
+      - name: Install the Debian candidate
+        id: install-deb
+        run: sudo dpkg -i dist/linux/*.deb
+
+      - name: Test Transmute, IPC and relaunch through both installed Hello commands
+        run: xvfb-run -a dbus-run-session -- bash scripts/tests/debian-run.sh
+
+      - name: Check the installed Wasm dispatcher and Window Controls example
         run: |
-          sudo dpkg -i dist/linux/*.deb
-          xvfb-run -a dbus-run-session -- bash scripts/tests/debian-run.sh
+          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
           cd /usr/share/gossamer/examples/window-controls
           test -r index.html
           gossamer-desktop info | grep -F "Window Controls Demo"
-          bash cli/launcher/tests/dispatch.sh /usr/bin/gossamer /usr/share/gossamer/cli.wasm
+
+      - name: Purge the Debian candidate and verify removal
+        if: always() && steps.install-deb.outcome == 'success'
+        run: |
+          dpkg-query -L gossamer > "$RUNNER_TEMP/gossamer-paths"
+          files=()
+          while IFS= read -r path; do
+            if [[ -f "$path" || -L "$path" ]]; then files+=("$path"); fi
+          done < "$RUNNER_TEMP/gossamer-paths"
+          test "${#files[@]}" -gt 0
           sudo dpkg --purge gossamer
-          test ! -e /usr/bin/gossamer-desktop
+          if dpkg-query -W gossamer >/dev/null 2>&1; then exit 1; fi
+          for path in "${files[@]}"; do
+            if [[ -e "$path" || -L "$path" ]]; then echo "Purge left $path" >&2; exit 1; fi
+          done
+          echo "Purged ${#files[@]} package-owned files and links"
 
       - name: Upload packages as artifacts
         uses: actions/upload-artifact@v7.0.2
