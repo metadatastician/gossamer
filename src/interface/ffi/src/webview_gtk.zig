@@ -207,7 +207,7 @@ pub fn resize(state: *WebviewState, width: u32, height: u32) PlatformError!void 
 
 /// Show the webview window.
 pub fn show(state: *WebviewState) PlatformError!void {
-    if (state.frame) |f| if (f.session.pane != null) separateFrame(state);
+    if (state.frame) |f| if (f.isMerged()) separateFrame(state);
     c.gtk_widget_show_all(state.window);
 }
 
@@ -271,9 +271,15 @@ pub fn requestClose(state: *WebviewState) PlatformError!void {
 
 pub fn requestFrameClose(state: *WebviewState) bool {
     const frame = state.frame orelse return false;
+    if (frame.independent) return false;
     frame.requestClose();
     return true;
 }
+
+pub fn guardChanged(state: *WebviewState) void {
+    if (state.frame) |f| f.changed();
+}
+pub const runIndependent = @import("frame_pair_gtk.zig").runIndependent;
 
 pub const frame_pair = @import("frame_pair_gtk.zig");
 
@@ -583,6 +589,7 @@ fn onDeleteEvent(_: ?*c.GtkWidget, _: ?*anyopaque, user_data: ?*anyopaque) callc
     if (handle.guard == .free) {
         // The guest close interceptor retires its channel and separates
         // the views before destroying the toplevel.
+        if (handle.webview.frame) |f| if (f.independent) f.releaseJoint();
         return 0; // Allow close
     }
 

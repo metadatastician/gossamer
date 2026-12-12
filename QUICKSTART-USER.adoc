@@ -147,14 +147,20 @@ with the window focused. *Get Mode* then reports `free`.
 
 === Clip two desktop windows (GTK on X11 or WSLg)
 
-Run the paired Window Controls example from the checkout:
+Open a terminal in a Gossamer project and run:
 
 [source,bash]
 ----
-(cd /usr/share/gossamer/examples/window-controls && GDK_BACKEND=x11 gossamer run --pair)
+GDK_BACKEND=x11 gossamer run
 ----
 
-The Linux package opens the current project in two GTK/X11 frames with the bundled Ephapax session. Drag the *title text* of one
+Open another terminal in the same project or a different one and run the
+same command. Both launches must use the same X11 display and desktop
+session bus. Each project keeps its own running page and native IPC channel.
+To open two copies of the current project in a single paired session instead,
+use `GDK_BACKEND=x11 gossamer run --pair`.
+
+Drag the *title text* of one
 window towards the other window's left, right, top or bottom edge. When the
 matching jigsaw marks appear, release the pointer to clip. Drag either title
 to move both frames. Click the jigsaw at the seam and choose *Unclip* to

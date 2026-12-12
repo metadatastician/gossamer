@@ -29,6 +29,17 @@ const Edge = enum {
 pub const Intent = enum(c_int) { clip = 3, unclip = 4, merge = 5, split = 6, reset = 7 };
 pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 
+// A plain run owns one frame and discovers other CLI processes on the
+// session bus. The explicit paired launcher keeps its Ephapax intent path.
+const Endpoint = opaque {};
+extern fn gossamer_neighbors_new(w: Widget, overlay: Widget, context: *Frame, paint: *const fn (*Frame, c_int, c_int, c_int, c_int, c_int) callconv(.c) void, flags: *const fn (*Frame) callconv(.c) c_uint) ?*Endpoint;
+extern fn gossamer_neighbors_free(e: *Endpoint) void;
+extern fn gossamer_neighbors_changed(e: *Endpoint) void;
+extern fn gossamer_neighbors_pins(e: *Endpoint) c_uint;
+extern fn gossamer_neighbors_merged(e: *Endpoint) c_int;
+extern fn gossamer_neighbors_drag(e: *Endpoint, x: c_int, y: c_int, w: c_int, h: c_int, drop: c_int) void;
+extern fn gossamer_neighbors_action(e: *Endpoint, event: c_int) void;
+extern fn gossamer_neighbors_detach(e: *Endpoint) void;
 const Joint = struct { leader: *Frame, edge: Edge };
 const Drag = struct { root: Point, rect: Rect, size: Size, resizing: bool };
 const labels = [_][*:0]const u8{ "Lock X position", "Lock Y position", "Lock width", "Lock height", "Keep aspect ratio" };
@@ -275,6 +286,10 @@ pub const Frame = struct {
     drag: ?Drag = null,
     timer: c_uint = 0,
     retired: bool = false,
+    independent: bool = false,
+    endpoint: ?*Endpoint = null,
+    remote_edge: ?Edge = null,
+    remote_tab: bool = false,
     last_pointer: Point = .{ .x = 0, .y = 0 },
     fn window(f: *Frame) Widget {
         return f.handle.webview.window;
@@ -293,11 +308,24 @@ pub const Frame = struct {
         const p = f.peer();
         return p.alive() and f.handle.guard == .free and p.handle.guard == .free and c.gtk_widget_get_mapped(p.window()) != 0 and c.gtk_widget_get_mapped(f.window()) != 0;
     }
+    pub fn changed(f: *Frame) void {
+        if (f.endpoint) |e| gossamer_neighbors_changed(e);
+    }
+    pub fn isMerged(f: *Frame) bool {
+        return if (f.endpoint) |e| gossamer_neighbors_merged(e) != 0 else f.session.pane != null;
+    }
+    fn intent(f: *Frame, event: Intent) void {
+        if (f.endpoint) |e| gossamer_neighbors_action(e, @intFromEnum(event)) else if (!f.independent) f.session.notify(event);
+    }
     pub fn requestClose(f: *const Frame) void {
         f.session.intent_callback(f.session.intent_context, @intCast(f.index + 1));
     }
     pub fn releaseJoint(f: *Frame) void {
         f.drag = null;
+        if (f.independent) {
+            if (f.endpoint) |e| gossamer_neighbors_detach(e);
+            return;
+        }
         f.peer().drag = null;
         f.session.detach();
         f.session.notify(.reset);
@@ -331,9 +359,10 @@ pub const Frame = struct {
     fn translate(f: *Frame, origin: Rect, x: c_int, y: c_int) Rect {
         const paired = f.session.clip != null and f.session.pane == null;
         const p = f.peer();
+        const pins = if (f.endpoint) |e| gossamer_neighbors_pins(e) else 0;
         var a = origin;
-        a.x = if (f.locks.x) f.pin.x else if (paired and p.locks.x) origin.x else x;
-        a.y = if (f.locks.y) f.pin.y else if (paired and p.locks.y) origin.y else y;
+        a.x = if (f.locks.x) f.pin.x else if (pins & 2 != 0 or (paired and p.locks.x)) origin.x else x;
+        a.y = if (f.locks.y) f.pin.y else if (pins & 4 != 0 or (paired and p.locks.y)) origin.y else y;
         place(f.window(), a.x, a.y);
         if (paired) {
             const offset = f.session.offset;
@@ -375,7 +404,7 @@ pub const Frame = struct {
 };
 fn press(widget: Widget, e: *c.GdkEventButton, f: *Frame) callconv(.c) c_int {
     if (e.button != 1 or e.type != c.GDK_BUTTON_PRESS or f.handle.guard != .free) return 0;
-    if (widget == f.grip and (f.session.pane != null or c.gtk_window_get_resizable(@ptrCast(f.window())) == 0)) return 1;
+    if (widget == f.grip and (f.isMerged() or c.gtk_window_get_resizable(@ptrCast(f.window())) == 0)) return 1;
     f.drag = .{ .root = .{ .x = @intFromFloat(e.x_root), .y = @intFromFloat(e.y_root) }, .rect = bounds(f.window()), .size = size(f.window()), .resizing = widget == f.grip };
     f.last_pointer = f.drag.?.root;
     if (f.timer == 0) f.timer = c.g_timeout_add(16, &trackDrag, f);
@@ -392,7 +421,7 @@ fn advance(f: *Frame, rx: f64, ry: f64) Rect {
         return bounds(f.window());
     }
     const a = f.translate(d.rect, d.rect.x + dx, d.rect.y + dy);
-    if (f.session.clip == null and f.session.pane == null) f.previewAt(a);
+    if (f.endpoint) |e| gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 0) else if (!f.independent and f.session.clip == null and f.session.pane == null) f.previewAt(a);
     return a;
 }
 // On XWayland the native header and WebKit may own different input windows.
@@ -426,8 +455,10 @@ fn motion(_: Widget, e: *c.GdkEventMotion, f: *Frame) callconv(.c) c_int {
     return 1;
 }
 fn finish(f: *Frame, rx: f64, ry: f64) void {
-    _ = advance(f, rx, ry);
-    if (!f.drag.?.resizing and f.session.clip == null and f.session.preview != null)
+    const a = advance(f, rx, ry);
+    if (f.endpoint) |e| {
+        if (!f.drag.?.resizing) gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 1);
+    } else if (!f.independent and !f.drag.?.resizing and f.session.clip == null and f.session.preview != null)
         f.session.notify(.clip);
     f.drag = null;
 }
@@ -450,15 +481,17 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
             c.GDK_KEY_s => .split,
             else => return 0,
         };
-        f.session.notify(intent);
+        f.intent(intent);
         return 1;
     }
     if (keyval != c.GDK_KEY_Escape or f.drag == null) return 0;
     const d = f.drag.?;
     if (d.resizing) c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h) else _ = f.translate(d.rect, d.rect.x, d.rect.y);
     f.drag = null;
-    f.session.preview = null;
-    f.session.draw();
+    if (f.endpoint) |ep| gossamer_neighbors_detach(ep) else {
+        f.session.preview = null;
+        f.session.draw();
+    }
     return 1;
 }
 fn handleDrag(widget: Widget, f: *Frame) void {
@@ -495,12 +528,11 @@ fn toggle(button: Widget, f: *Frame) callconv(.c) void {
     };
     // constrain() and configure-event enforce locks in client coordinates.
     // GTK geometry hints also include the client-side title bar and borders.
-    f.session.draw();
+    if (f.independent) f.changed() else f.session.draw();
 }
 fn action(button: Widget, f: *Frame) callconv(.c) void {
-    const s = f.session;
     c.gtk_popover_popdown(@ptrCast(c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type())));
-    s.notify(if (button == f.unclip) .unclip else if (button == f.split) .split else .merge);
+    f.intent(if (button == f.unclip) .unclip else if (button == f.split) .split else .merge);
 }
 
 fn mergeViews(s: *Session) bool {
@@ -532,8 +564,9 @@ fn mergeViews(s: *Session) bool {
     return true;
 }
 fn jigsaw(_: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
-    const j = f.session.clip orelse f.session.preview orelse return 0;
-    const edge = if (j.leader == f) j.edge else j.edge.opposite();
+    const j = f.session.clip orelse f.session.preview;
+    const tab = if (f.independent) f.remote_tab else if (j) |joint| joint.leader == f else return 0;
+    const edge = if (f.independent) f.remote_edge orelse return 0 else if (tab) j.?.edge else j.?.edge.opposite();
     c.cairo_translate(cr, 10, 10);
     c.cairo_rotate(cr, switch (edge) {
         .right => 0,
@@ -541,7 +574,7 @@ fn jigsaw(_: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
         .bottom => std.math.pi / 2.0,
         .top => -std.math.pi / 2.0,
     });
-    const k: f64 = if (j.leader == f) 1 else -1;
+    const k: f64 = if (tab) 1 else -1;
     c.cairo_set_source_rgb(cr, 0.05, 0.40, 0.33);
     c.cairo_set_line_width(cr, 2.5);
     c.cairo_move_to(cr, 0, -9);
@@ -676,8 +709,18 @@ fn reconcile(f: *Frame) void {
 }
 fn configured(_: Widget, _: *c.GdkEventConfigure, f: *Frame) callconv(.c) c_int {
     reconcile(f);
+    f.changed();
     return 0;
 }
+fn installStyle(s: *Session, w: Widget) void {
+    const style = c.gtk_css_provider_new();
+    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; border-width: 0; }", -1, null);
+    const display_screen = c.gtk_widget_get_screen(w);
+    c.gtk_style_context_add_provider_for_screen(display_screen, @ptrCast(style), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    s.style_provider = style;
+    s.style_screen = display_screen;
+}
+
 fn installSession(s: *Session, a: *Handle, b: *Handle) bool {
     for ([_]*Handle{ a, b }) |h| {
         const w = h.webview.window;
@@ -688,12 +731,7 @@ fn installSession(s: *Session, a: *Handle, b: *Handle) bool {
         if (x11 == 0 or c.g_type_check_instance_is_a(@ptrCast(@alignCast(display)), x11) == 0) return false;
     }
     s.frames = .{ .{ .session = s, .index = 0, .handle = a }, .{ .session = s, .index = 1, .handle = b } };
-    const style = c.gtk_css_provider_new();
-    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; border-width: 0; }", -1, null);
-    const display_screen = c.gtk_widget_get_screen(a.webview.window);
-    c.gtk_style_context_add_provider_for_screen(display_screen, @ptrCast(style), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    s.style_provider = style;
-    s.style_screen = display_screen;
+    installStyle(s, a.webview.window);
     for (&s.frames) |*f| {
         c.gtk_style_context_add_class(c.gtk_widget_get_style_context(f.window()), "gossamer-frame-pair");
         install(f);
@@ -717,4 +755,75 @@ pub fn start(a: *Handle, b: *Handle, cb: IntentFn, context: ?*anyopaque) ?*Sessi
     if (installSession(s, a, b)) return s;
     s.dispose();
     return null;
+}
+
+fn ownFlags(f: *Frame) callconv(.c) c_uint {
+    var flags: c_uint = if (f.handle.guard == .free and f.alive()) 1 else 0;
+    if (f.locks.x) flags |= 2;
+    if (f.locks.y) flags |= 4;
+    if (f.anyLock()) flags |= 8;
+    return flags;
+}
+
+fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_int, center: c_int) callconv(.c) void {
+    if (!f.alive()) return;
+    f.remote_edge = if (edge >= 0) @enumFromInt(@as(u2, @intCast(edge))) else null;
+    f.remote_tab = tab != 0;
+    c.gtk_widget_set_sensitive(f.locks_button, @intFromBool(phase != 3));
+    c.gtk_widget_set_visible(f.grip, @intFromBool(phase != 3));
+    const e = f.remote_edge orelse {
+        c.gtk_widget_hide(f.seam);
+        return;
+    };
+    c.gtk_widget_show(f.seam);
+    c.gtk_widget_set_margin_start(f.seam, 0);
+    c.gtk_widget_set_margin_top(f.seam, 0);
+    c.gtk_widget_set_halign(f.seam, if (e == .right) c.GTK_ALIGN_END else if (!e.horizontal() and phase == 3) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START);
+    c.gtk_widget_set_valign(f.seam, if (e == .bottom) c.GTK_ALIGN_END else if (e.horizontal() and phase == 3) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START);
+    if (phase != 3) {
+        var x: c_int = 0;
+        var y: c_int = 0;
+        _ = c.gtk_widget_translate_coordinates(f.overlay, f.window(), 0, 0, &x, &y);
+        var natural: c.GtkRequisition = undefined;
+        c.gtk_widget_get_preferred_size(f.seam, null, &natural);
+        if (e.horizontal()) c.gtk_widget_set_margin_top(f.seam, @max(0, center - y - @divTrunc(natural.height, 2))) else c.gtk_widget_set_margin_start(f.seam, @max(0, center - x - @divTrunc(natural.width, 2)));
+    }
+    c.gtk_widget_set_visible(f.merge, @intFromBool(phase == 2));
+    c.gtk_widget_set_sensitive(f.merge, can_merge);
+    c.gtk_widget_set_visible(f.unclip, @intFromBool(phase == 2));
+    c.gtk_widget_set_visible(f.split, @intFromBool(phase == 3));
+    c.gtk_widget_set_sensitive(f.seam, @intFromBool(phase >= 2));
+    c.gtk_widget_set_tooltip_text(f.seam, if (phase == 1) "Release to clip" else if (phase == 2) "Clipped seam: Unclip or Merge" else "Split the two windows");
+    c.gtk_widget_queue_draw(f.icon);
+}
+
+fn unusedIntent(_: ?*anyopaque, _: c_int) callconv(.c) void {
+    unreachable;
+}
+
+pub fn runIndependent(handle: *Handle) void {
+    const state = &handle.webview;
+    const w = state.window;
+    const display = c.gtk_widget_get_display(w);
+    const x11 = c.g_type_from_name("GdkX11Display");
+    if (c.gtk_window_get_titlebar(@ptrCast(w)) == null or c.gtk_widget_get_mapped(w) == 0 or x11 == 0 or c.g_type_check_instance_is_a(@ptrCast(@alignCast(display)), x11) == 0) {
+        gtk.run(state);
+        return;
+    }
+    var session: Session = .{ .intent_callback = &unusedIntent };
+    session.frames = .{ .{ .session = &session, .index = 0, .handle = handle, .independent = true }, .{ .session = &session, .index = 1, .handle = handle, .retired = true } };
+    const f = &session.frames[0];
+    installStyle(&session, w);
+    defer session.releaseStyle();
+    c.gtk_style_context_add_class(c.gtk_widget_get_style_context(w), "gossamer-frame-pair");
+    install(f);
+    f.endpoint = gossamer_neighbors_new(w, f.overlay, f, &paintNeighbor, &ownFlags);
+    connect(w, "configure-event", &configured, f);
+    connect(w, "key-press-event", &key, f);
+    gtk.run(state);
+    // Widget signal closures borrow f until GTK destroys the toplevel.
+    if (state.gtk_initialized) gtk.destroy(state);
+    f.stopTimer();
+    if (f.endpoint) |ep| gossamer_neighbors_free(ep);
+    state.frame = null;
 }
