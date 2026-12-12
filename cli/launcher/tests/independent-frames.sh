@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # On a bare, private Xvfb display, add --adjust-moves after the CLI path
-# to check for feedback when the window manager adjusts a requested position.
+# to check clipped resize alignment (using gjs/AT-SPI) and adjusted positions.
 # Run under a private session bus and X11 display, e.g. dbus-run-session -- xvfb-run -a …
 set -euo pipefail
 export GDK_BACKEND=x11 LC_ALL=C
@@ -116,6 +116,19 @@ for edge in right bottom left top; do
     read -r x y bw bh <<< "$(rect "$b")"
     drag "$a" 11 9
     expect position "$b" "$((x+11))" "$((y+9))" "$bw" "$bh"
+    if [[ $edge == top && ${2:-} == --adjust-moves ]]; then
+        # B is the narrower upper window. Widening it shifts the midpoint
+        # of the shared edge while the lower window stays stationary.
+        read -r bx by bw bh <<< "$(rect "$b")"
+        px=$((bx+bw-3)); py=$((by+bh/2))
+        resizing=1
+        xdotool windowraise "$b" mousemove "$px" "$py" mousedown 1 sleep .1 mousemove "$((px+12))" "$py"
+        expect position "$b" "$bx" "$by" "$((bw+12))" "$bh"
+        xdotool mouseup 1
+        resizing=0
+        expect touching_vertically "$a" "$b"
+        gjs "$here/stacked-seam.js" "$first" "$second"
+    fi
     key "$a" u
     before=$(rect "$b")
     drag "$a" "$((-dx))" "$((-dy))"
