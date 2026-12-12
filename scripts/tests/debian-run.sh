@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Run in a disposable X11 session with the Debian package installed.
 set -euo pipefail
-driver=$(realpath "$(dirname "$0")/hello-transmute.js")
+here=$(cd "$(dirname "$0")" && pwd)
+driver=$(mktemp)
+trap 'rm -f "$driver"' EXIT
+cc "$here/visible-control.c" -o "$driver" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
 cd /usr/share/gossamer/examples/hello
 unset GOSSAMER_WASM LD_LIBRARY_PATH
 export GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge LIBGL_ALWAYS_SOFTWARE=1
@@ -10,6 +13,7 @@ openbox >/dev/null 2>&1 &
 wm=$!
 app=
 cleanup() {
+    rm -f "$driver"
     if [[ -n $app ]]; then kill "$app" 2>/dev/null || true; fi
     kill "$wm" 2>/dev/null || true
 }
@@ -25,7 +29,7 @@ check_launches() {
         app=$!
         window=$(timeout 30 xdotool search --sync --all --onlyvisible --limit 1 --pid "$app" --name '^Hello Gossamer$')
         [[ $(readlink "/proc/$app/exe") == "$executable" ]]
-        timeout 60 gjs "$driver" "$app"
+        timeout 60 bash "$here/hello-transmute.sh" "$driver" "$app"
         wmctrl -ic "$(printf '0x%x' "$window")"
         timeout 20 tail --pid="$app" -f /dev/null
         wait "$app"

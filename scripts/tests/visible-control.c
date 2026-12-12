@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MPL-2.0
+// Query a showing GTK or WebKit accessible in a specific application process.
+#include <atspi/atspi.h>
+#include <stdio.h>
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiAccessible, g_object_unref)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiStateSet, g_object_unref)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiAction, g_object_unref)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiText, g_object_unref)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiComponent, g_object_unref)
+
+static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gboolean heading) {
+    g_autofree char *label = atspi_accessible_get_name(node, NULL);
+    if (g_strcmp0(name, label) == 0 &&
+        (!heading || atspi_accessible_get_role(node, NULL) == ATSPI_ROLE_HEADING)) {
+        g_autoptr(AtspiStateSet) states = atspi_accessible_get_state_set(node);
+        if (states && atspi_state_set_contains(states, ATSPI_STATE_SHOWING)) return g_object_ref(node);
+    }
+    int children = atspi_accessible_get_child_count(node, NULL);
+    for (int i = 0; i < children; i++) {
+        g_autoptr(AtspiAccessible) child = atspi_accessible_get_child_at_index(node, i, NULL);
+        if (!child) continue;
+        AtspiAccessible *found = find_visible(child, name, heading);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static gboolean query(AtspiAccessible *node, const char *operation) {
+    if (g_str_equal(operation, "click")) {
+        g_autoptr(AtspiAction) action = atspi_accessible_get_action_iface(node);
+        return action && atspi_action_do_action(action, 0, NULL);
+    }
+    if (g_str_equal(operation, "center-x2")) {
+        g_autoptr(AtspiComponent) component = atspi_accessible_get_component_iface(node);
+        g_autofree AtspiRect *r = component ? atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
+        if (!r || r->width <= 0) return FALSE;
+        // Keep half-pixel centres exact for odd-sized controls.
+        printf("%d\n", 2 * r->x + r->width);
+        return TRUE;
+    }
+    g_autoptr(AtspiText) text = atspi_accessible_get_text_iface(node);
+    if (!text) return FALSE;
+    if (g_str_equal(operation, "heading-font")) {
+        int start, end;
+        g_autoptr(GHashTable) attrs = atspi_text_get_attribute_run(text, 0, TRUE, &start, &end, NULL);
+        const char *font = attrs ? g_hash_table_lookup(attrs, "family-name") : NULL;
+        if (!font || !*font) return FALSE;
+        puts(font);
+        return TRUE;
+    }
+    if (g_str_equal(operation, "text")) {
+        g_autofree char *value = atspi_text_get_text(text, 0, -1, NULL);
+        if (!value) return FALSE;
+        puts(value);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 4 || atspi_init() != 0) return 1;
+    const guint64 pid = g_ascii_strtoull(argv[1], NULL, 10);
+    g_autoptr(AtspiAccessible) desktop = atspi_get_desktop(0);
+    if (!desktop || !pid) return 1;
+    int apps = atspi_accessible_get_child_count(desktop, NULL);
+    for (int i = 0; i < apps; i++) {
+        g_autoptr(AtspiAccessible) app = atspi_accessible_get_child_at_index(desktop, i, NULL);
+        if (!app || atspi_accessible_get_process_id(app, NULL) != pid) continue;
+        g_autoptr(AtspiAccessible) node = find_visible(app, argv[3], g_str_equal(argv[2], "heading-font"));
+        if (node) return query(node, argv[2]) ? 0 : 1;
+    }
+    return 1;
+}
