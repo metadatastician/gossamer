@@ -534,9 +534,7 @@ pub const PairProject = struct {
         const config = parseConfig(data);
         if (!modeSupportsWindow(config.mode) or !config.visible or !config.decorations or config.fullscreen)
             return error.FramePairRequiresVisibleDecoratedWindows;
-        const path = try std.fs.path.join(allocator, &.{ config.frontend_dist, "index.html" });
-        defer allocator.free(path);
-        const html = try fs.cwd().readFileAllocOptions(allocator, path, 1024 * 1024, null, .of(u8), 0);
+        const html = try readFrontend(allocator, config);
         if (config.mode == .panel_host) announcePanelHostMode();
         return .{ .allocator = allocator, .config_data = data, .config = config, .html = html };
     }
@@ -558,6 +556,15 @@ pub const PairProject = struct {
     }
 };
 
+fn readFrontend(allocator: std.mem.Allocator, config: Config) ![:0]const u8 {
+    var path_buf: [4096]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/index.html", .{config.frontend_dist});
+    return fs.cwd().readFileAllocOptions(allocator, path, 1024 * 1024, null, .of(u8), 0) catch |e| {
+        err("  \x1b[31m✗\x1b[0m Cannot read {s}\n", .{path});
+        return e;
+    };
+}
+
 fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
     out("\n  \x1b[36mGossamer\x1b[0m run\n", .{});
 
@@ -570,14 +577,8 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
         return;
     }
 
-    var path_buf: [4096]u8 = undefined;
-    const index_path = std.fmt.bufPrint(&path_buf, "{s}/index.html", .{config.frontend_dist}) catch return error.PathTooLong;
-
-    const html = fs.cwd().readFileAlloc(allocator, index_path, 1024 * 1024) catch {
-        out("  \x1b[31m✗\x1b[0m Cannot read {s}\n", .{index_path});
-        return error.DistNotFound;
-    };
-    defer allocator.free(html);
+    const html_z = try readFrontend(allocator, config);
+    defer allocator.free(html_z);
 
     const title_z = try allocator.dupeZ(u8, config.title);
     defer allocator.free(title_z);
@@ -586,11 +587,9 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
         announcePanelHostMode();
     }
 
-    const html_z = try allocator.dupeZ(u8, html);
-    defer allocator.free(html_z);
     const first = try openDesktopWindow(allocator, config, title_z, html_z);
     defer if (first.channel != 0) gossamer_channel_close(first.channel);
-    out("  \x1b[32m✓\x1b[0m Loaded {s}\n\n", .{index_path});
+    out("  \x1b[32m✓\x1b[0m Loaded {s}/index.html\n\n", .{config.frontend_dist});
     gossamer_run(first.handle);
 }
 

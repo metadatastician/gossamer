@@ -229,7 +229,7 @@ jobs:
         timeout-minutes: 2
         run: |
           xvfb-run -a -s "-screen 0 1600x1100x24" env GDK_BACKEND=x11 \
-            /usr/bin/python3 ../../../cli/launcher/tests/frame-layout.py /usr/bin/gossamer - --packaged
+            bash ../../../cli/launcher/tests/frame-check.sh package /usr/bin/gossamer
 
       - name: Check the installed Wasm dispatcher and Window Controls example
         run: |
