@@ -216,7 +216,7 @@ jobs:
         run: |
           just package-deb
           just package-rpm
-          (cd dist/linux && sha256sum -- *.deb) > "$RUNNER_TEMP/candidate.sha256"
+          (cd dist/linux && sha256sum -- *.deb) | tee "$RUNNER_TEMP/candidate.sha256"
 
       - name: Install the Debian candidate
         id: install-deb

@@ -20,7 +20,7 @@ if dpkg-query -W gossamer >/dev/null 2>&1; then exit 1; fi
 
 apt-get -qq update
 apt-get install -y --no-install-recommends openbox wmctrl xdotool xvfb xauth \
-    dbus-x11 at-spi2-core python3-pyatspi
+    dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
 useradd -m painter
 document=/home/painter/pilot.ptype
 
@@ -78,7 +78,7 @@ echo 'Create the drawing on 0.3.0'
 install_package "$old"
 owned_paths > /tmp/old-paths
 gui create
-python3 /pilot/document.py "$document"
+/inputs/check-document "$document"
 sha256sum "$document" > /tmp/drawings.sha256
 
 echo 'Upgrade to the downloaded CI artifact'
@@ -97,7 +97,7 @@ echo 'Clean install and purge of the hosted beta'
 install_package "$candidate"
 document=/home/painter/clean-install.ptype
 gui create
-python3 /pilot/document.py "$document"
+/inputs/check-document "$document"
 sha256sum "$document" >> /tmp/drawings.sha256
 gui reopen
 purge

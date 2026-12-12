@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Build the historical package and a client linked against its ABI.
 set -euo pipefail
+driver=$(realpath "$(dirname "$0")")
 inputs=$1
 mkdir -p "$inputs"
 inputs=$(realpath "$inputs")
@@ -31,4 +32,7 @@ ln -s "$work/link-input/usr/lib" third_party/gossamer/src/interface/ffi/zig-out/
 (cd src/interface/ffi && zig build -j2 -Doptimize=ReleaseFast)
 cargo build --release --locked -j2 --manifest-path src/host/Cargo.toml
 install -m755 src/host/target/release/paint-type "$inputs/paint-type"
-(cd "$inputs" && sha256sum paint-type "$old" > SHA256SUMS && cat SHA256SUMS)
+decoder=(src/host/target/release/deps/libptype_format-*.rlib)
+rustc --edition=2021 --extern "ptype_format=${decoder[0]}" \
+    "$driver/document.rs" -o "$inputs/check-document"
+(cd "$inputs" && sha256sum paint-type check-document "$old" > SHA256SUMS && cat SHA256SUMS)
