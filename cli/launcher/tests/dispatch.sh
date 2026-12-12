@@ -41,6 +41,11 @@ status=0
 (cd "$work" && timeout 15 "$launcher" "$guest" run >run-error 2>&1) || status=$?
 [[ $status == 1 ]]
 grep -Fq 'DistNotFound' "$work/run-error"
+# An explicit ordinary guest cannot fall back to a single window for a pair request.
+status=0
+(cd "$work" && timeout 15 "$launcher" "$guest" run --pair >pair-error 2>&1) || status=$?
+[[ $status == 1 ]]
+grep -Fq 'cli_run_project requires plain run' "$work/pair-error"
 check_dispatch 0 500 'gossamer bundle: would assemble deb package (stub)' bundle
 check_dispatch 0 600 'gossamer init: would create gossamer.conf.json (stub)' init
 check_dispatch 2 900 'gossamer: unknown subcommand' unknown-command

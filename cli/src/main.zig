@@ -561,7 +561,7 @@ fn readFrontend(allocator: std.mem.Allocator, config: Config) ![:0]const u8 {
     const path = try std.fmt.bufPrint(&path_buf, "{s}/index.html", .{config.frontend_dist});
     return fs.cwd().readFileAllocOptions(allocator, path, 1024 * 1024, null, .of(u8), 0) catch |e| {
         err("  \x1b[31m✗\x1b[0m Cannot read {s}\n", .{path});
-        return e;
+        return if (e == error.FileNotFound) error.DistNotFound else e;
     };
 }
 
