@@ -1,20 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # This workflow is managed by gh actions-lock.
 # This workflow is managed by gh actions-lock.
-# Ephapax Linearity Gate — machine-checks that the src/core/*.eph bindings to
-# the libgossamer C ABI genuinely type-check under Ephapax's linear discipline,
-# and that leaking a linear resource handle is a compile error. Refs
-# metadatastician/gossamer#82.
-#
-# Ephapax is a sibling estate repo (hyperpolymath/ephapax); this gate builds it
-# from source to use its `check` subcommand as the oracle. If Ephapax cannot be
-# cloned/built (e.g. token scope), the gate degrades to a notice rather than a
-# hard failure — matching the estate's sibling-tool convention (see the Hypatia
-# job in static-analysis-gate.yml). The gate is authoritative whenever the
-# compiler is reachable, and `just eph-check` always runs it locally.
-#
-# Path-filtered and concurrency-guarded so it does not add load on unrelated
-# changes.
+# Check the actual Ephapax core and compile/run the GTK frame session.
 name: Ephapax Linearity Gate
 
 on:
@@ -22,12 +9,22 @@ on:
     branches: ['**']
     paths:
       - 'src/core/**/*.eph'
+      - 'ephapax/**'
+      - 'cli/src/Main.eph'
+      - 'cli/launcher/**'
+      - 'src/interface/ffi/**'
+      - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
       - '.github/workflows/eph-linearity.yml'
   push:
     branches: [main, master]
     paths:
       - 'src/core/**/*.eph'
+      - 'ephapax/**'
+      - 'cli/src/Main.eph'
+      - 'cli/launcher/**'
+      - 'src/interface/ffi/**'
+      - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
       - '.github/workflows/eph-linearity.yml'
 
@@ -40,44 +37,70 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REPO_OWNER: ${{ github.repository_owner }}
-  # Pinned Ephapax revision validated against these .eph files. Bump when the
-  # oracle is upgraded (a repo/org variable can override without editing here).
-  EPHAPAX_REF: ${{ vars.EPHAPAX_REF || '55d6a24cebf3e6fb4dc59212c4550e0df0544f52' }}
+  EPHAPAX_REF: df6883ec5cf0bf0550f4d80283dc8dcca58dc20f
 
 jobs:
   eph-linearity:
-    name: ephapax check + linearity (src/core/*.eph)
-    runs-on: ubuntu-latest
+    name: Ephapax ownership and GTK lifecycle
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Clone and build Ephapax (the linear-type oracle)
-        id: build
-        continue-on-error: true
+      - name: Build pinned Ephapax compiler
         run: |
-          set -uo pipefail
-          git clone "https://github.com/${REPO_OWNER}/ephapax.git" "$RUNNER_TEMP/ephapax" 2>/dev/null || true
-          if [ ! -f "$RUNNER_TEMP/ephapax/Cargo.toml" ]; then
-            echo "::notice::Ephapax repo not reachable — skipping the linearity gate."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          cd "$RUNNER_TEMP/ephapax"
-          git checkout "$EPHAPAX_REF" 2>/dev/null || echo "::notice::EPHAPAX_REF $EPHAPAX_REF not found; using default branch."
-          # Rust stable is pre-installed on ubuntu-latest; debug build is fast enough.
-          if cargo build --bin ephapax; then
-            echo "bin=$RUNNER_TEMP/ephapax/target/debug/ephapax" >> "$GITHUB_OUTPUT"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Ephapax failed to build — skipping the linearity gate."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
+          set -euo pipefail
+          src="$RUNNER_TEMP/ephapax"
+          git init "$src"
+          git -C "$src" remote add origin https://github.com/hyperpolymath/ephapax.git
+          git -C "$src" fetch --depth 1 origin "$EPHAPAX_REF"
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$EPHAPAX_REF"
+          cargo build --locked --release --manifest-path "$src/Cargo.toml" --bin ephapax
+          echo "EPHAPAX=$src/target/release/ephapax" >> "$GITHUB_ENV"
 
-      - name: Run the Ephapax linearity gate
-        if: steps.build.outputs.ready == 'true'
-        env:
-          EPHAPAX: ${{ steps.build.outputs.bin }}
+      - name: Require ownership controls and compiled guest
         run: ./scripts/check-eph-linearity.sh
+
+      - name: Install Zig
+        uses: goto-bus-stop/setup-zig@v2.2.1
+        with:
+          version: '0.15.2'
+
+      - name: Install GTK and isolated display prerequisites
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libunwind-dev xvfb xauth xdotool x11-utils wabt
+
+      - name: Install integrity-pinned Wasmtime C API
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wasmtime-frame-session.tar.xz"
+          curl -fsSLo "$archive" \
+            https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.1/wasmtime-v48.0.1-x86_64-linux-c-api.tar.xz
+          echo '67683d04b416a8b91f0e607e7b4c22bd32f18f947c10b5372eb8c277ae3b883a  '"$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasmtime"
+          tar -xJf "$archive" --strip-components=1 -C "$RUNNER_TEMP/wasmtime"
+
+      - name: Build libgossamer WebKit and IPC effects
+        working-directory: src/interface/ffi
+        run: zig build -Doptimize=ReleaseSafe
+
+      - name: Build the Ephapax GTK session and its restricted host
+        working-directory: cli/launcher
+        run: |
+          zig build -Doptimize=ReleaseSafe -Dframe-session=true \
+            -Dwasmtime-prefix="$RUNNER_TEMP/wasmtime" --prefix "$RUNNER_TEMP/frame-session"
+
+      - name: Run the compiled session and native rejection controls
+        timeout-minutes: 2
+        run: |
+          prefix="$RUNNER_TEMP/frame-session"
+          xvfb-run -a env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh lifecycle \
+            "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"
+
+      - name: Exercise all four layout transitions through the typed guest
+        timeout-minutes: 2
+        run: |
+          prefix="$RUNNER_TEMP/frame-session"
+          xvfb-run -a -s "-screen 0 1600x1100x24" env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh layout \
+            "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"

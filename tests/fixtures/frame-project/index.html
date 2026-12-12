@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gossamer packaged pair</title>
+<label>View state <input></label>
+<output id="reply"></output>
+<script>
+  const identity = Math.random().toString(36).slice(2);
+  let count = 0;
+  async function roundTrip() {
+    try {
+      const response = await gossamer.window_guard_get({});
+      if (response.ok) {
+        document.querySelector("#reply").textContent = "IPC reply " + ++count;
+        await gossamer.window_set_title({title: "Gossamer Packaged Pair | IPC " + identity + " " + count});
+      }
+    } finally {
+      setTimeout(roundTrip, 150);
+    }
+  }
+  window.addEventListener("load", roundTrip, {once: true});
+  document.addEventListener("keydown", event => {
+    if (event.key === "F8") void gossamer.window_close({});
+  });
+</script>

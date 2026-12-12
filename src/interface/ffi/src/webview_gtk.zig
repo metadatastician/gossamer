@@ -26,7 +26,7 @@
 const std = @import("std");
 
 // GTK and WebKitGTK C bindings
-const c = @cImport({
+pub const c = @cImport({
     @cInclude("gtk/gtk.h");
     @cInclude("webkit2/webkit2.h");
 });
@@ -41,6 +41,8 @@ pub const WebviewState = struct {
     /// Presentation choices owned by the decorated window's Transmute popover.
     transmute_choices: ?[frame_modes.len]*c.GtkWidget = null,
     transmute_feedback: ?*c.GtkWidget = null,
+    frame: ?*@import("frame_pair_gtk.zig").Frame = null,
+    limits: [4]c_int,
     exit_read_only: ?*c.GtkWidget = null,
     /// Whether GTK has been initialised (process-global)
     gtk_initialized: bool,
@@ -149,6 +151,7 @@ pub fn create(
     }
 
     return WebviewState{
+        .limits = .{ @intCast(min_width), @intCast(min_height), if (max_width == 0) std.math.maxInt(c_int) else @intCast(max_width), if (max_height == 0) std.math.maxInt(c_int) else @intCast(max_height) },
         .window = window,
         .webview = webview,
         .gtk_initialized = true,
@@ -190,6 +193,11 @@ pub fn setTitle(state: *WebviewState, title: [*:0]const u8) PlatformError!void {
 
 /// Resize the window.
 pub fn resize(state: *WebviewState, width: u32, height: u32) PlatformError!void {
+    if (width == 0 or height == 0 or width > std.math.maxInt(c_int) or height > std.math.maxInt(c_int)) return PlatformError.OperationFailed;
+    if (state.frame) |frame| {
+        const allowed = frame.constrain(.{ .w = @intCast(width), .h = @intCast(height) });
+        if (allowed.w != width or allowed.h != height) return PlatformError.OperationFailed;
+    }
     c.gtk_window_resize(
         @ptrCast(state.window),
         @intCast(width),
@@ -199,26 +207,31 @@ pub fn resize(state: *WebviewState, width: u32, height: u32) PlatformError!void 
 
 /// Show the webview window.
 pub fn show(state: *WebviewState) PlatformError!void {
+    if (state.frame) |f| if (f.session.pane != null) separateFrame(state);
     c.gtk_widget_show_all(state.window);
 }
 
 /// Hide the webview window.
 pub fn hide(state: *WebviewState) PlatformError!void {
+    separateFrame(state);
     c.gtk_widget_hide(state.window);
 }
 
 /// Minimize the webview window.
 pub fn minimize(state: *WebviewState) PlatformError!void {
+    separateFrame(state);
     c.gtk_window_iconify(@ptrCast(state.window));
 }
 
 /// Maximize the webview window.
 pub fn maximize(state: *WebviewState) PlatformError!void {
+    separateFrame(state);
     c.gtk_window_maximize(@ptrCast(state.window));
 }
 
 /// Restore the webview window from minimized or maximized state.
 pub fn restore(state: *WebviewState) PlatformError!void {
+    separateFrame(state);
     c.gtk_window_deiconify(@ptrCast(state.window));
     c.gtk_window_unmaximize(@ptrCast(state.window));
     c.gtk_widget_show_all(state.window);
@@ -250,9 +263,26 @@ pub fn moveTo(state: *WebviewState, x: i32, y: i32) PlatformError!void {
 /// Request that the GTK window close.
 pub fn requestClose(state: *WebviewState) PlatformError!void {
     if (state.gtk_initialized) {
+        separateFrame(state);
         c.gtk_widget_destroy(state.window);
         state.gtk_initialized = false;
     }
+}
+
+pub fn requestFrameClose(state: *WebviewState) bool {
+    const frame = state.frame orelse return false;
+    frame.requestClose();
+    return true;
+}
+
+pub const frame_pair = @import("frame_pair_gtk.zig");
+
+pub fn separateFrame(state: *WebviewState) void {
+    if (state.frame) |f| f.releaseJoint();
+}
+
+fn contentRoot(state: *WebviewState) *c.GtkWidget {
+    return if (state.frame) |f| f.overlay else state.window;
 }
 
 /// Run the GTK main event loop. Blocks until the window is closed.
@@ -299,8 +329,10 @@ pub fn dock(state: *WebviewState, url: [*:0]const u8, dock_width: u32) PlatformE
 
     if (state.paned == null) {
         // First dock: reparent the main webview into a GtkPaned.
+        _ = c.g_object_ref(state.webview);
+        defer c.g_object_unref(state.webview);
         // 1. Remove webview from window
-        c.gtk_container_remove(@ptrCast(state.window), state.webview);
+        c.gtk_container_remove(@ptrCast(contentRoot(state)), state.webview);
         // 2. Create horizontal paned
         const paned = c.gtk_paned_new(c.GTK_ORIENTATION_HORIZONTAL) orelse return PlatformError.OperationFailed;
         // 3. Add main webview to left pane
@@ -316,7 +348,7 @@ pub fn dock(state: *WebviewState, url: [*:0]const u8, dock_width: u32) PlatformE
         const pos: c_int = alloc_w - @as(c_int, @intCast(@min(dock_width, @as(u32, @intCast(alloc_w)))));
         c.gtk_paned_set_position(@ptrCast(paned), pos);
         // 6. Add paned to window
-        c.gtk_container_add(@ptrCast(state.window), paned);
+        c.gtk_container_add(@ptrCast(contentRoot(state)), paned);
         c.gtk_widget_show_all(paned);
         state.paned = paned;
     } else {
@@ -339,10 +371,12 @@ pub fn undock(state: *WebviewState) void {
     }
 
     if (state.paned) |paned| {
+        _ = c.g_object_ref(state.webview);
+        defer c.g_object_unref(state.webview);
         // Reparent the main webview back to the window directly
         c.gtk_container_remove(@ptrCast(paned), state.webview);
-        c.gtk_container_remove(@ptrCast(state.window), paned);
-        c.gtk_container_add(@ptrCast(state.window), state.webview);
+        c.gtk_container_remove(@ptrCast(contentRoot(state)), paned);
+        c.gtk_container_add(@ptrCast(contentRoot(state)), state.webview);
         c.gtk_widget_show_all(state.webview);
         state.paned = null;
     }
@@ -371,6 +405,7 @@ pub fn addUserScript(state: *WebviewState, js: [*:0]const u8) PlatformError!void
 /// Destroy the webview and its window.
 pub fn destroy(state: *WebviewState) void {
     if (state.gtk_initialized) {
+        separateFrame(state);
         c.gtk_widget_destroy(state.window);
         state.gtk_initialized = false;
     }
@@ -492,7 +527,7 @@ fn onGuardShortcut(_: ?*c.GtkAccelGroup, _: ?*c.GObject, _: c_uint, _: c.GdkModi
 
 pub fn setReadOnly(state: *WebviewState, enabled: bool) void {
     if (!state.gtk_initialized) return;
-    if (c.gtk_bin_get_child(@ptrCast(state.window))) |content|
+    if (c.gtk_bin_get_child(@ptrCast(contentRoot(state)))) |content|
         c.gtk_widget_set_sensitive(content, @intFromBool(!enabled));
     if (state.exit_read_only) |button| {
         c.gtk_widget_set_visible(button, @intFromBool(enabled));
@@ -546,6 +581,8 @@ fn onDeleteEvent(_: ?*c.GtkWidget, _: ?*anyopaque, user_data: ?*anyopaque) callc
     const handle: *GossamerHandle = @ptrCast(@alignCast(user_data orelse return 0));
 
     if (handle.guard == .free) {
+        // The guest close interceptor retires its channel and separates
+        // the views before destroying the toplevel.
         return 0; // Allow close
     }
 
