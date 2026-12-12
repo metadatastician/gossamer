@@ -6,12 +6,19 @@ export GDK_BACKEND=x11 LC_ALL=C
 host=$(realpath "${1:?path to gossamer CLI}")
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-first= second=
+first= second= resizing=0
 cleanup() {
+    if (( resizing )); then xdotool mouseup 1 2>/dev/null || true; fi
     for p in "$first" "$second"; do
-        if [[ -n $p ]]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi
+        if [[ -n $p ]]; then
+            kill -CONT "$p" 2>/dev/null || true
+            kill "$p" 2>/dev/null || true
+            wait "$p" 2>/dev/null || true
+        fi
     done
-    if [[ -f $work/a.log ]]; then cat "$work"/{a,b}.log >&2 || true; fi
+    for log in "$work"/{a,b}.log; do
+        if [[ -f $log ]]; then cat "$log" >&2 || true; fi
+    done
     rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -48,6 +55,28 @@ expect find_window "$first" >/dev/null
 a=$(find_window "$first")
 read -r aid count <<< "$(ipc "$a")"
 expect alive_view "$a" "$aid" "$count"
+xdotool windowmove "$a" 160 120
+sleep .2
+read -r x y width height <<< "$(rect "$a")"
+px=$((x+3)); py=$((y+3))
+resizing=1
+xdotool windowfocus "$a" mousemove "$px" "$py" sleep .1 mousedown 1 sleep .1 \
+    mousemove "$((px-24))" "$((py-20))"
+expect position "$a" "$((x-24))" "$((y-20))" "$((width+24))" "$((height+20))"
+held=$(rect "$a")
+# Make the released button and subsequent pointer move visible to the same
+# poll. The new pointer location must not be applied to the ended resize.
+kill -STOP "$first"
+xdotool mouseup 1 mousemove "$((x+width/2))" "$((y+height/2))"
+resizing=0
+kill -CONT "$first"
+sleep .2
+after=$(rect "$a")
+if [[ $after != "$held" ]]; then
+    echo "Frame changed after resize release: held $held; after $after" >&2
+    exit 1
+fi
+echo 'PASS northwest resize keeps its held geometry after button release'
 (cd "$work/b" && exec "$host" run) >"$work/b.log" 2>&1 & second=$!
 expect find_window "$second" >/dev/null
 b=$(find_window "$second")
