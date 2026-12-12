@@ -3,7 +3,6 @@
 # Build a Debian binary package from the already-verified release artefacts.
 set -euo pipefail
 
-readonly version="0.3.0"
 arch="$(dpkg --print-architecture)"
 readonly arch
 readonly output_dir="dist/linux"
@@ -39,6 +38,7 @@ for config in examples/*/gossamer.conf.json; do
 done
 
 mkdir -p "$output_dir"
+version="$(sed -n 's/^Version: //p' "$stage/DEBIAN/control")"
 output="$output_dir/gossamer_${version}_${arch}.deb"
 dpkg-deb --build --root-owner-group "$stage" "$output"
 dpkg-deb --info "$output" >/dev/null
