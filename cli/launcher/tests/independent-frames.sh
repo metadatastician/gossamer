@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Run under a private session bus and X11 display, e.g. dbus-run-session -- xvfb-run -a …
+set -euo pipefail
+export GDK_BACKEND=x11 LC_ALL=C
+host=$(realpath "${1:?path to gossamer CLI}")
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+first= second=
+cleanup() {
+    for p in "$first" "$second"; do
+        if [[ -n $p ]]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi
+    done
+    if [[ -f $work/a.log ]]; then cat "$work"/{a,b}.log >&2 || true; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+for dir in a b; do
+    cp -R "$here/../../../tests/fixtures/frame-project" "$work/$dir"
+done
+cc "$here/frame-close-x11.c" -lX11 -o "$work/close"
+expect() {
+    for _ in {1..100}; do if "$@"; then return 0; fi; sleep .08; done
+    echo "Timeout waiting for $*" >&2
+    return 1
+}
+find_window() { xdotool search --all --onlyvisible --pid "$1" --name 'Gossamer Packaged Pair.*IPC' 2>/dev/null | head -1; }
+rect() { xwininfo -id "$1" | awk '/Absolute upper-left X:/ {x=$NF} /Absolute upper-left Y:/ {y=$NF} /Width:/ {w=$NF} /Height:/ {h=$NF} END {print x,y,w,h}'; }
+ipc() { xdotool getwindowname "$1" | awk -F ' IPC ' '{print $2}'; }
+alive_view() {
+    local id count
+    read -r id count <<< "$(ipc "$1")"
+    [[ $id == "$2" ]] && (( count > $3 ))
+}
+mapped() { xwininfo -id "$1" | grep -q 'Map State: IsViewable'; }
+hidden() { ! mapped "$1"; }
+drag() {
+    local x y w h
+    read -r x y w h <<< "$(rect "$1")"
+    x=$((x+w/2)); y=$((y+24))
+    xdotool windowfocus "$1" mousemove "$x" "$y" sleep .1 mousedown 1 sleep .1 \
+        mousemove "$((x+$2))" "$((y+$3))" sleep .3 mouseup 1 sleep .3
+}
+key() { xdotool windowfocus "$1" key --clearmodifiers "ctrl+alt+$2" sleep .3; }
+position() { [[ $(rect "$1") == "$2 $3 $4 $5" ]]; }
+(cd "$work/a" && exec "$host" run) >"$work/a.log" 2>&1 & first=$!
+expect find_window "$first" >/dev/null
+a=$(find_window "$first")
+read -r aid count <<< "$(ipc "$a")"
+expect alive_view "$a" "$aid" "$count"
+(cd "$work/b" && exec "$host" run) >"$work/b.log" 2>&1 & second=$!
+expect find_window "$second" >/dev/null
+b=$(find_window "$second")
+[[ $first != "$second" && $a != "$b" ]]
+read -r bid count <<< "$(ipc "$b")"
+expect alive_view "$b" "$bid" "$count"
+for edge in right bottom left top; do
+    leading=$a; trailing=$b
+    if [[ $edge == left || $edge == top ]]; then leading=$b;trailing=$a;fi
+    xdotool windowmove "$leading" 60 60
+    read -r _ _ w h <<< "$(rect "$leading")"
+    if [[ $edge == right || $edge == left ]]; then
+        xdotool windowmove "$trailing" "$((60+w+38))" 60
+        dx=34;dy=0
+    else
+        xdotool windowmove "$trailing" 60 "$((60+h+38))"
+        dx=0;dy=34
+    fi
+    if [[ $leading != "$a" ]]; then dx=$((-dx));dy=$((-dy));fi
+    sleep .4
+    drag "$a" "$dx" "$dy"
+    read -r x y bw bh <<< "$(rect "$b")"
+    drag "$a" 11 9
+    expect position "$b" "$((x+11))" "$((y+9))" "$bw" "$bh"
+    key "$a" u
+    before=$(rect "$b")
+    drag "$a" "$((-dx))" "$((-dy))"
+    [[ $(rect "$b") == "$before" ]]
+    drag "$a" "$dx" "$dy"
+    key "$trailing" m
+    expect hidden "$trailing"
+    read -r _ ac <<< "$(ipc "$a")"; read -r _ bc <<< "$(ipc "$b")"
+    expect alive_view "$a" "$aid" "$ac";expect alive_view "$b" "$bid" "$bc"
+    key "$leading" s;expect mapped "$trailing"
+    echo "PASS $edge from separate launches: move, unclip, merge, IPC and split"
+done
+# Close the hosting frame while the other project is embedded.
+xdotool windowmove "$a" 60 60
+read -r _ _ w h <<< "$(rect "$a")"
+xdotool windowmove "$b" "$((60+w+38))" 60
+sleep .4
+drag "$a" 34 0
+key "$a" m
+expect hidden "$b"
+"$work/close" "$a"; wait "$first"; first=
+expect mapped "$b"
+read -r _ count <<< "$(ipc "$b")";expect alive_view "$b" "$bid" "$count"
+"$work/close" "$b";wait "$second";second=
+echo 'PASS independent close and surviving IPC'

@@ -797,7 +797,7 @@ pub export fn gossamer_run(handle_ptr: u64) void {
     }
 
     handle.running = true;
-    platform.run(&handle.webview);
+    if (@hasDecl(platform, "runIndependent")) platform.runIndependent(handle) else platform.run(&handle.webview);
     // Event loop returned — window is closed. Clean up.
     handle.running = false;
     cleanup(handle);
@@ -1114,6 +1114,7 @@ pub export fn gossamer_guard_set(handle_ptr: u64, mode: c_int) Result {
     }
 
     handle.guard = new_mode;
+    if (@hasDecl(platform, "guardChanged")) platform.guardChanged(&handle.webview);
     if (@hasDecl(platform, "setReadOnly") and (new_mode == .read_only or old_mode == .read_only))
         platform.setReadOnly(&handle.webview, new_mode == .read_only);
 

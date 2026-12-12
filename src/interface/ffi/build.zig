@@ -121,6 +121,16 @@ fn linkPlatformLibs(b: *std.Build, module: *std.Build.Module, target: std.Build.
     }
 }
 
+// The XEmbed adapter belongs to the GTK implementation module, including
+// when that module is imported by a display or integration test.
+fn addFrameInterop(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    if (target.result.abi == .android or target.result.abi == .androideabi) return;
+    switch (target.result.os.tag) {
+        .linux, .freebsd, .openbsd, .netbsd => module.addCSourceFile(.{ .file = b.path("src/independent_frames_gtk.c") }),
+        else => {},
+    }
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -139,6 +149,7 @@ pub fn build(b: *std.Build) void {
     });
 
     linkPlatformLibs(b, root_module, target, android_ndk);
+    addFrameInterop(b, root_module, target);
 
     // --- Shared library (.so / .dylib / .dll) ---
     const shared_lib = b.addLibrary(.{
@@ -164,6 +175,7 @@ pub fn build(b: *std.Build) void {
     });
 
     linkPlatformLibs(b, static_module, target, android_ndk);
+    addFrameInterop(b, static_module, target);
 
     const static_lib = b.addLibrary(.{
         .name = "gossamer",
@@ -182,6 +194,7 @@ pub fn build(b: *std.Build) void {
     });
 
     linkPlatformLibs(b, test_module, target, android_ndk);
+    addFrameInterop(b, test_module, target);
 
     const unit_tests = b.addTest(.{
         .root_module = test_module,
@@ -207,6 +220,7 @@ pub fn build(b: *std.Build) void {
     });
 
     linkPlatformLibs(b, gossamer_module, target, android_ndk);
+    addFrameInterop(b, gossamer_module, target);
 
     const display_test_module = b.createModule(.{
         .root_source_file = b.path("test/display_test.zig"),
