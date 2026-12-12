@@ -34,6 +34,7 @@ pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 const Endpoint = opaque {};
 extern fn gossamer_neighbors_new(w: Widget, overlay: Widget, context: *Frame, paint: *const fn (*Frame, c_int, c_int, c_int, c_int, c_int) callconv(.c) void, flags: *const fn (*Frame) callconv(.c) c_uint) ?*Endpoint;
 extern fn gossamer_neighbors_free(e: *Endpoint) void;
+extern fn gossamer_neighbors_begin_geometry(e: *Endpoint) void;
 extern fn gossamer_neighbors_changed(e: *Endpoint) void;
 extern fn gossamer_neighbors_pins(e: *Endpoint) c_uint;
 extern fn gossamer_neighbors_merged(e: *Endpoint) c_int;
@@ -152,6 +153,7 @@ pub const Session = struct {
     frames: [2]Frame = undefined,
     preview: ?Joint = null,
     clip: ?Joint = null,
+    geometry_driver: ?*Frame = null,
     pane: ?Widget = null,
     host: ?*Frame = null,
     offset: Point = .{ .x = 0, .y = 0 },
@@ -213,12 +215,14 @@ pub const Session = struct {
             if (!f.alive()) continue;
             const joint = s.clip orelse s.preview orelse {
                 c.gtk_widget_hide(f.seam);
+                c.gtk_widget_queue_draw(f.window());
                 continue;
             };
             const e = if (joint.leader == f) joint.edge else joint.edge.opposite();
             // In the shared frame one button sits directly beside the divider.
             if (s.pane != null and (e == .left or e == .top)) {
                 c.gtk_widget_hide(f.seam);
+                c.gtk_widget_queue_draw(f.window());
                 continue;
             }
             c.gtk_widget_show(f.seam);
@@ -233,7 +237,7 @@ pub const Session = struct {
             c.gtk_widget_set_visible(f.split, @intFromBool(s.pane != null));
             c.gtk_widget_set_sensitive(f.seam, @intFromBool(s.clip != null));
             c.gtk_widget_show(f.seam);
-            c.gtk_widget_queue_draw(f.icon);
+            c.gtk_widget_queue_draw(f.window());
         }
     }
     fn link(s: *Session, f: *Frame, a: Rect) void {
@@ -250,6 +254,7 @@ pub const Session = struct {
         place(f.window(), target.x, target.y);
         s.offset = .{ .x = b.x - target.x, .y = b.y - target.y };
         s.clip = j;
+        s.geometry_driver = f;
         s.preview = null;
         f.last = target;
         f.peer().last = b;
@@ -338,6 +343,10 @@ pub const Frame = struct {
     fn canJoin(f: *Frame) bool {
         const p = f.peer();
         return p.alive() and f.handle.guard == .free and p.handle.guard == .free and c.gtk_widget_get_mapped(p.window()) != 0 and c.gtk_widget_get_mapped(f.window()) != 0;
+    }
+    pub fn beginGeometry(f: *Frame) void {
+        if (f.endpoint) |e| gossamer_neighbors_begin_geometry(e);
+        if (f.session.clip != null) f.session.geometry_driver = f;
     }
     pub fn changed(f: *Frame) void {
         if (f.endpoint) |e| gossamer_neighbors_changed(e);
@@ -445,6 +454,7 @@ pub const Frame = struct {
     }
 };
 fn startDrag(f: *Frame, e: *const c.GdkEventButton, resize: ?Point) void {
+    f.beginGeometry();
     f.drag = .{ .root = .{ .x = @intFromFloat(e.x_root), .y = @intFromFloat(e.y_root) }, .rect = bounds(f.window()), .size = size(f.window()), .resize = resize };
     f.last_pointer = f.drag.?.root;
     if (f.timer == 0) f.timer = c.g_timeout_add(16, &trackDrag, f);
@@ -524,7 +534,7 @@ fn trackDrag(data: ?*anyopaque) callconv(.c) c_int {
                 // before XWayland reports it. Keep the last held geometry.
                 f.drag = null;
             } else {
-                finish(f, @floatFromInt(x), @floatFromInt(y));
+                finish(f, @floatFromInt(f.last_pointer.x), @floatFromInt(f.last_pointer.y));
             }
         } else {
             if (f.last_pointer.x != x or f.last_pointer.y != y) {
@@ -538,14 +548,15 @@ fn trackDrag(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 fn motion(_: Widget, e: *c.GdkEventMotion, f: *Frame) callconv(.c) c_int {
-    if (f.drag == null) return 0;
+    if (f.drag == null or e.state & c.GDK_BUTTON1_MASK == 0) return 0;
+    f.last_pointer = .{ .x = @intFromFloat(e.x_root), .y = @intFromFloat(e.y_root) };
     _ = advance(f, e.x_root, e.y_root);
     return 1;
 }
 fn finish(f: *Frame, rx: f64, ry: f64) void {
     const a = advance(f, rx, ry);
     if (f.endpoint) |e| {
-        if (f.drag.?.resize == null) gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 1);
+        if (f.drag.?.resize == null) _ = gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 1);
     } else if (!f.independent and f.drag.?.resize == null and f.session.clip == null and f.session.preview != null)
         f.session.notify(.clip);
     f.drag = null;
@@ -577,14 +588,13 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     }
     if (keyval != c.GDK_KEY_Escape or f.drag == null) return 0;
     const d = f.drag.?;
-    if (d.resizing) c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h) else _ = f.translate(d.rect, d.rect.x, d.rect.y, false);
     f.drag = null;
     if (d.resize) |direction| {
         c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h);
         if (direction.x < 0 or direction.y < 0) place(f.window(), d.rect.x, d.rect.y);
         return 1;
     }
-    _ = f.translate(d.rect, d.rect.x, d.rect.y);
+    _ = f.translate(d.rect, d.rect.x, d.rect.y, false);
     if (f.endpoint) |ep| gossamer_neighbors_detach(ep) else {
         f.session.preview = null;
         f.session.draw();
@@ -675,7 +685,7 @@ fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
     if (preview) c.gtk_style_context_add_class(style, "gossamer-clip-ready") else c.gtk_style_context_remove_class(style, "gossamer-clip-ready");
     // A clipped top seam remains clickable above the title's drag line.
     if (edge == .top and !preview) c.gtk_style_context_add_class(style, "top-clipped") else c.gtk_style_context_remove_class(style, "top-clipped");
-    const icon_size: c_int = if (preview) 32 else 20;
+    const icon_size: c_int = if (preview) 32 else if (edge == .top) 16 else 20;
     const stacked = !edge.horizontal() and preview;
     if (stacked) c.gtk_style_context_add_class(style, "stacked") else c.gtk_style_context_remove_class(style, "stacked");
     c.gtk_widget_set_size_request(f.icon, icon_size, if (stacked) 16 else icon_size);
@@ -686,6 +696,24 @@ fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
     if (preview and dragging) {
         c.gtk_box_reorder_child(@ptrCast(box), f.icon, if (edge == .right or edge == .bottom) 1 else 0);
     }
+}
+// The title and content stop at the inner edge of GTK's resize border.
+fn drawSeamBorder(w: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
+    if (c.gtk_widget_get_mapped(f.seam) == 0 or
+        c.gtk_style_context_has_class(c.gtk_widget_get_style_context(f.seam), "stacked") == 0 or
+        c.gtk_cairo_should_draw_window(cr, c.gtk_widget_get_window(w)) == 0) return 0;
+    var x: c_int = 0;
+    var y: c_int = 0;
+    if (c.gtk_widget_translate_coordinates(f.icon, w, 0, 0, &x, &y) == 0) return 0;
+    const top = c.gtk_widget_get_parent(f.seam) == c.gtk_window_get_titlebar(@ptrCast(w));
+    const center = x + @divTrunc(c.gtk_widget_get_allocated_width(f.icon), 2);
+    const border_y = if (top) 0 else y + c.gtk_widget_get_allocated_height(f.icon);
+    const end = if (top) y else c.gtk_widget_get_allocated_height(w);
+    const radius: c_int = if (top) 12 else 4;
+    c.cairo_set_source_rgb(cr, 0.05, 0.40, 0.33);
+    c.cairo_rectangle(cr, @floatFromInt(center - radius), @floatFromInt(border_y), @floatFromInt(2 * radius), @floatFromInt(end - border_y));
+    c.cairo_fill(cr);
+    return 0;
 }
 fn jigsaw(icon: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
     const j = f.session.clip orelse f.session.preview;
@@ -796,6 +824,7 @@ fn install(f: *Frame) void {
     connect(f.overlay, "get-child-position", &allocateStacked, f);
     connect(c.gtk_window_get_titlebar(@ptrCast(w)).?, "get-child-position", &allocateStacked, f);
     c.gtk_widget_show(f.icon);
+    _ = c.g_signal_connect_data(w, "draw", @ptrCast(&drawSeamBorder), f, null, c.G_CONNECT_AFTER);
     connect(w, "event", &resizeBorder, f);
     f.handle.webview.frame = f;
     f.last = bounds(w);
@@ -816,13 +845,15 @@ fn reconcile(f: *Frame) void {
         const requested = f.constrain(actual);
         if (!std.meta.eql(actual, requested)) c.gtk_window_resize(@ptrCast(f.window()), requested.w, requested.h);
     }
-    if (s.clip) |j| {
+    if (s.clip) |j| sync_peer: {
         if (!f.canJoin()) {
             s.detach();
             s.notify(.reset);
             return;
         }
         if (peer.drag != null and peer.drag.?.resize == null) return;
+        if (a.w != previous.w or a.h != previous.h) s.geometry_driver = f;
+        if (s.geometry_driver != f) break :sync_peer;
         const edge = if (j.leader == f) j.edge else j.edge.opposite();
         const b = bounds(peer.window());
         const sign: c_int = if (j.leader == f) 1 else -1;
@@ -868,7 +899,7 @@ fn configured(_: Widget, _: *c.GdkEventConfigure, f: *Frame) callconv(.c) c_int 
 fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
     const css =
-        \\window.gossamer-frame-pair, window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; padding: 0; border-width: 0; }
+        \\window.gossamer-frame-pair, window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; padding: 0; }
         \\button.top-clipped { min-height: 0; padding: 0 10px; border-width: 0 1px 1px; }
         \\button.gossamer-clip-ready:disabled {
         \\  background-image: none; background-color: #ffe17a; color: #18252a;
@@ -939,6 +970,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     c.gtk_widget_set_visible(f.grip, @intFromBool(phase != 3));
     const e = f.remote_edge orelse {
         c.gtk_widget_hide(f.seam);
+        c.gtk_widget_queue_draw(f.window());
         return;
     };
     showReleaseCue(f, phase == 1, f.remote_tab, e);
@@ -962,7 +994,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     c.gtk_widget_set_visible(f.split, @intFromBool(phase == 3));
     c.gtk_widget_set_sensitive(f.seam, @intFromBool(phase >= 2));
     c.gtk_widget_set_tooltip_text(f.seam, if (phase == 1) null else if (phase == 2) "Clipped seam: Unclip or Merge" else "Split the two windows");
-    c.gtk_widget_queue_draw(f.icon);
+    c.gtk_widget_queue_draw(f.window());
 }
 
 fn unusedIntent(_: ?*anyopaque, _: c_int) callconv(.c) void {

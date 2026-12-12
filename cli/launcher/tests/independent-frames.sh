@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
+# On a bare, private Xvfb display, add --adjust-moves after the CLI path
+# to check for feedback when the window manager adjusts a requested position.
 # Run under a private session bus and X11 display, e.g. dbus-run-session -- xvfb-run -a …
 set -euo pipefail
 export GDK_BACKEND=x11 LC_ALL=C
 host=$(realpath "${1:?path to gossamer CLI}")
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-first= second= resizing=0
+first= second= wm= resizing=0
 cleanup() {
     if (( resizing )); then xdotool mouseup 1 2>/dev/null || true; fi
-    for p in "$first" "$second"; do
+    for p in "$wm" "$first" "$second"; do
         if [[ -n $p ]]; then
             kill -CONT "$p" 2>/dev/null || true
             kill "$p" 2>/dev/null || true
@@ -132,6 +134,25 @@ read -r _ _ w h <<< "$(rect "$a")"
 xdotool windowmove "$b" "$((60+w+38))" 60
 sleep .4
 drag "$a" 34 0
+if [[ ${2:-} == --adjust-moves ]]; then
+    cc "$here/frame-adjust-wm.c" -lX11 -o "$work/adjust"
+    "$work/adjust" "$a" "$b" >"$work/moves" & wm=$!
+    expect grep -q '^ready$' "$work/moves"
+    for source in "$a" "$b"; do
+        read -r old_ax _ <<< "$(rect "$a")"; read -r old_bx _ <<< "$(rect "$b")"
+        drag "$source" 12 0
+        first_pose=$(rect "$a"); second_pose=$(rect "$b")
+        read -r ax _ <<< "$first_pose"; read -r bx _ <<< "$second_pose"
+        # Allow the compositor's one-pixel adjustments on either move.
+        (( ax-old_ax >= 10 && ax-old_ax <= 15 && bx-old_bx >= 10 && bx-old_bx <= 15 ))
+        count=$(wc -l < "$work/moves")
+        sleep .8
+        [[ $(rect "$a") == "$first_pose" && $(rect "$b") == "$second_pose" ]]
+        [[ $(wc -l < "$work/moves") -eq $count ]]
+    done
+    kill "$wm"; wait "$wm" || true; wm=
+    echo 'PASS adjusted moves from either frame settle after release'
+fi
 key "$a" m
 expect hidden "$b"
 "$work/close" "$a"; wait "$first"; first=

@@ -7,8 +7,9 @@
 #include <math.h>
 #include <string.h>
 
-#define INTERFACE "dev.gossamer.Frames1"
-#define OBJECT "/dev/gossamer/Frames1"
+// Both peers must understand the geometry handoff before sharing a seam.
+#define INTERFACE "dev.gossamer.Frames2"
+#define OBJECT "/dev/gossamer/Frames2"
 #define WIRE "(su(iiii)uuu)"
 enum Message {
     HELLO,
@@ -23,7 +24,8 @@ enum Message {
     EMBED,
     EMBEDDED,
     SPLIT,
-    GONE
+    GONE,
+    DRIVE
 };
 enum Edge { LEFT, RIGHT, TOP, BOTTOM };
 enum Phase { IDLE, AIM, CUE, OFFERED, CLIPPED, HOSTING, EMBEDDED_GUEST };
@@ -48,8 +50,8 @@ struct _Endpoint {
     enum Phase phase;
     enum Edge edge;
     gboolean tab, changing, closing;
-    Rect saved, peer_saved, last, target;
-    gboolean moving;
+    Rect saved, peer_saved, last, offered;
+    gboolean drives_geometry;
     int client_w, client_h, offset_x, offset_y;
     void *context;
     Paint paint;
@@ -180,7 +182,7 @@ static void forget(Endpoint *s) {
     cancel_timeout(s);
     g_clear_pointer(&s->partner, g_free);
     s->phase = IDLE;
-    s->moving = FALSE;
+    s->drives_geometry = FALSE;
 }
 static void restore(Endpoint *s) {
     if (s->changing)
@@ -331,7 +333,7 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
     guint op, edge, f, xid;
     Rect r;
     g_variant_get(value, "(&su(iiii)uuu)", &display, &op, &r.x, &r.y, &r.w, &r.h, &edge, &f, &xid);
-    if (strcmp(display, s->display) || edge > BOTTOM || op > GONE)
+    if (strcmp(display, s->display) || edge > BOTTOM || op > DRIVE)
         return;
     // Only bounded desktop geometry crosses the wire. Ignore malformed offers.
     if (r.x < -1000000 || r.x > 1000000 || r.y < -1000000 || r.y > 1000000 || r.w < 0 ||
@@ -374,10 +376,11 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
         }
         choose(s, sender, opposite(edge), op == OFFER ? CLIPPED : CUE, FALSE);
         if (op == OFFER) {
+            s->drives_geometry = FALSE;
             s->last = a;
             s->offset_x = r.x - a.x;
             s->offset_y = r.y - a.y;
-            tell(s, ACCEPT);
+            send_msg(s, sender, ACCEPT, a, s->edge, 0);
             advertise(s);
         }
         paint(s);
@@ -401,22 +404,26 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
             cancel_timeout(s);
             s->phase = CLIPPED;
             s->last = a;
-            s->offset_x = r.x - a.x;
-            s->offset_y = r.y - a.y;
+            // Use the same pair of rectangles that the accepting frame used,
+            // even if the WM has already adjusted our top-level position.
+            s->offset_x = r.x - s->offered.x;
+            s->offset_y = r.y - s->offered.y;
+            s->drives_geometry = TRUE;
             advertise(s);
             paint(s);
         }
         break;
+    case DRIVE:
+        if (s->phase == CLIPPED)
+            s->drives_geometry = FALSE;
+        break;
     case MOVE:
-        if (s->phase == CLIPPED) {
+        if (s->phase == CLIPPED && !s->drives_geometry) {
             guint lock = flags(s);
-            s->target = a;
-            if (!(lock & PIN_X))
-                s->target.x = r.x;
-            if (!(lock & PIN_Y))
-                s->target.y = r.y;
-            s->moving = TRUE;
-            place(s, s->target.x, s->target.y);
+            int x = (lock & PIN_X) ? a.x : r.x;
+            int y = (lock & PIN_Y) ? a.y : r.y;
+            if (x != a.x || y != a.y)
+                place(s, x, y);
         }
         break;
     case MERGE:
@@ -452,6 +459,15 @@ static void owner_changed(GDBusConnection *bus, const gchar *sender, const gchar
         restore(s);
     g_hash_table_remove(s->neighbors, name);
 }
+// The follower advertises its actual position, including WM corrections.
+// Only the frame receiving a local geometry gesture/command drives the seam.
+void gossamer_neighbors_begin_geometry(Endpoint *s) {
+    if (s->phase == CLIPPED && !s->drives_geometry) {
+        s->drives_geometry = TRUE;
+        s->last = bounds(s);
+        tell(s, DRIVE);
+    }
+}
 static gboolean broadcast_geometry(gpointer data) {
     Endpoint *s = data;
     s->advertise_idle = 0;
@@ -459,25 +475,25 @@ static gboolean broadcast_geometry(gpointer data) {
         return G_SOURCE_REMOVE;
     Rect a = bounds(s);
     Neighbor *p = peer(s);
-    if (s->phase == CLIPPED && p) {
+    // MOVE only places a window. A real resize (including a WM border drag)
+    // can therefore take control even when it starts on the follower.
+    gboolean resized = a.w != s->last.w || a.h != s->last.h;
+    gboolean changed = resized || a.x != s->last.x || a.y != s->last.y;
+    if (resized)
+        gossamer_neighbors_begin_geometry(s);
+    if (s->phase == CLIPPED && p && s->drives_geometry && changed) {
         Rect b = p->rect;
-        if (memcmp(&a, &s->last, sizeof(a)) != 0 &&
-            (!s->moving || a.x != s->target.x || a.y != s->target.y)) {
-            // Translate the companion once per local configure. A peer-applied
-            // move is consumed without reflecting another move back.
-            b.x = a.x + s->offset_x;
-            b.y = a.y + s->offset_y;
-            if (s->edge == RIGHT)
-                b.x = a.x + a.w;
-            if (s->edge == BOTTOM)
-                b.y = a.y + a.h;
-            if (s->edge == LEFT)
-                b.x = a.x - b.w;
-            if (s->edge == TOP)
-                b.y = a.y - b.h;
-            send_msg(s, s->partner, MOVE, b, s->edge, 0);
-        }
-        s->moving = FALSE;
+        b.x = a.x + s->offset_x;
+        b.y = a.y + s->offset_y;
+        if (s->edge == RIGHT)
+            b.x = a.x + a.w;
+        if (s->edge == BOTTOM)
+            b.y = a.y + a.h;
+        if (s->edge == LEFT)
+            b.x = a.x - b.w;
+        if (s->edge == TOP)
+            b.y = a.y - b.h;
+        send_msg(s, s->partner, MOVE, b, s->edge, 0);
     }
     s->last = a;
     advertise(s);
@@ -537,6 +553,7 @@ int gossamer_neighbors_drag(Endpoint *s, int x, int y, int w, int h, gboolean dr
         }
         if (drop) {
             place(s, a.x, a.y);
+            s->offered = a;
             s->phase = OFFERED;
             send_msg(s, best, OFFER, a, edge, 0);
             deadline(s);
