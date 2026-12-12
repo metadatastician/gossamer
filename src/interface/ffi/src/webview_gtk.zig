@@ -36,6 +36,7 @@ pub const c = @cImport({
 pub const WebviewState = struct {
     /// GTK top-level window
     window: *c.GtkWidget,
+    header: ?*c.GtkWidget = null,
     /// WebKitGTK web view widget
     webview: *c.GtkWidget,
     /// Presentation choices owned by the decorated window's Transmute popover.
@@ -97,12 +98,21 @@ pub fn create(
     c.gtk_window_set_resizable(@ptrCast(window), @intFromBool(resizable));
     c.gtk_window_set_decorated(@ptrCast(window), @intFromBool(decorations));
 
+    var frame_header: ?*c.GtkWidget = null;
     if (decorations) {
         // GTK requires the title bar to be installed before the window is realised.
         const header = c.gtk_header_bar_new();
         c.gtk_header_bar_set_show_close_button(@ptrCast(header), 1);
         c.gtk_header_bar_set_has_subtitle(@ptrCast(header), 0);
-        c.gtk_window_set_titlebar(@ptrCast(window), header);
+        frame_header = header;
+        const x11 = c.g_type_from_name("GdkX11Display");
+        if (x11 != 0 and c.g_type_check_instance_is_a(@ptrCast(@alignCast(c.gtk_widget_get_display(window))), x11) != 0) {
+            // The top seam can span the whole header without displacing title controls.
+            const overlay = c.gtk_overlay_new();
+            c.gtk_container_add(@ptrCast(overlay), header);
+            c.gtk_window_set_titlebar(@ptrCast(window), overlay);
+            _ = c.g_object_bind_property(window, "title", header, "title", c.G_BINDING_SYNC_CREATE);
+        } else c.gtk_window_set_titlebar(@ptrCast(window), header);
     }
 
     c.gtk_window_set_title(@ptrCast(window), title);
@@ -153,6 +163,7 @@ pub fn create(
     return WebviewState{
         .limits = .{ @intCast(min_width), @intCast(min_height), if (max_width == 0) std.math.maxInt(c_int) else @intCast(max_width), if (max_height == 0) std.math.maxInt(c_int) else @intCast(max_height) },
         .window = window,
+        .header = frame_header,
         .webview = webview,
         .gtk_initialized = true,
     };
@@ -542,7 +553,7 @@ pub fn setReadOnly(state: *WebviewState, enabled: bool) void {
 }
 
 pub fn attachLifecycle(handle: *GossamerHandle) void {
-    if (c.gtk_window_get_titlebar(@ptrCast(handle.webview.window))) |header| {
+    if (handle.webview.header) |header| {
         addTransmuteControl(header, handle);
         const button = c.gtk_button_new_with_label("Exit read-only");
         c.gtk_widget_set_tooltip_text(button, "Return to Free mode (Ctrl+Shift+U)");
