@@ -264,11 +264,21 @@ jobs:
           if-no-files-found: error
 
       - name: Download the just-uploaded Linux packages for the paint.type pilot
-        uses: actions/download-artifact@v8.0.2
-        with:
-          artifact-ids: ${{ steps.linux-packages.outputs.artifact-id }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/hosted-packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.linux-packages.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.linux-packages.outputs.artifact-digest }}
+        run: |
+          archive="$RUNNER_TEMP/linux-packages.zip"
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip"
+          # The artifact may take a moment to become readable after upload.
+          for delay in 1 2 4 8 16; do
+            if gh api "$endpoint" > "$archive"; then break; fi
+            if [[ $delay == 16 ]]; then exit 1; fi
+            sleep "$delay"
+          done
+          echo "${ARTIFACT_DIGEST#sha256:}  $archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/hosted-packages"
 
       - name: Build pinned paint.type and its Gossamer 0.3.0 baseline
         env:
