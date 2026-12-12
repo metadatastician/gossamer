@@ -113,6 +113,7 @@ pub fn create(
             c.gtk_window_set_titlebar(@ptrCast(window), overlay);
             _ = c.g_object_bind_property(window, "title", header, "title", c.G_BINDING_SYNC_CREATE);
         } else c.gtk_window_set_titlebar(@ptrCast(window), header);
+        if (resizable) installResizeHandles(window);
     }
 
     c.gtk_window_set_title(@ptrCast(window), title);
@@ -284,6 +285,7 @@ pub fn resize(state: *WebviewState, width: u32, height: u32) PlatformError!void 
     if (state.frame) |frame| {
         const allowed = frame.constrain(.{ .w = @intCast(width), .h = @intCast(height) });
         if (allowed.w != width or allowed.h != height) return PlatformError.OperationFailed;
+        frame.beginGeometry();
     }
     c.gtk_window_resize(
         @ptrCast(state.window),
@@ -344,6 +346,7 @@ pub fn lower(state: *WebviewState) PlatformError!void {
 
 /// Move the window to absolute screen coordinates.
 pub fn moveTo(state: *WebviewState, x: i32, y: i32) PlatformError!void {
+    if (state.frame) |f| f.beginGeometry();
     c.gtk_window_move(@ptrCast(state.window), x, y);
 }
 
