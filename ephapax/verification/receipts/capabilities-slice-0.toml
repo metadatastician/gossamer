@@ -1,0 +1,21 @@
+# Receipt template. Status must stay not_run until executed evidence exists.
+schema = "gossamer.proven-receipt/v1"
+claim = "capabilities Ephapax slice 0 scaffold (AOT core, JIT seam specified)"
+status = "not_run"
+tier = "Unproven"
+base_commit = "ad36232922632e87be664060c634481e27040747"
+scenarios = ["GOS-CAP-001","GOS-CAP-002","GOS-CAP-003","GOS-CAP-004","GOS-CAP-005","GOS-CAP-006","GOS-CAP-007","GOS-CAP-008","GOS-CAP-009","GOS-CAP-010","GOS-CAP-011","GOS-CAP-012","GOS-CAP-013","GOS-CAP-014"]
+negative_controls = ["LeakCapToken.eph","DoubleRevoke.eph","invalid kind","forged/stale token"]
+checker = ""
+checker_version = ""
+inputs_digest = ""
+executed = 0
+passed = 0
+failed = 0
+peak_live_tokens = ""
+drift_live_tokens = ""
+backend = "not_run (zig baseline; candidate ephapax-aot)"
+jit = "off; seam specified in HOSTING.md, not implemented"
+aot_artefact_digest = ""
+jit_unit_digests = []
+notes = "Scaffold only. Ephapax/Idris/Zig toolchains unavailable in authoring environment; AOT hosting, JIT seam and parity not demonstrated. GOS-CAP-012..014 apply only if JIT is enabled."

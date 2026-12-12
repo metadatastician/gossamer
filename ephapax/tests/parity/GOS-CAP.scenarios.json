@@ -1,0 +1,205 @@
+{
+  "schema": "gossamer.capability-scenarios/v1",
+  "baseline": "zig",
+  "candidate": "ephapax-aot",
+  "scenarios": [
+    {
+      "id": "GOS-CAP-001",
+      "name": "grant valid kind, check succeeds, kind matches",
+      "tier": "Provisionally-Proven conformance; model law Actually-Proven only if Idris proof checks",
+      "steps": [
+        "grant filesystem",
+        "check token",
+        "query kind"
+      ],
+      "expect": {
+        "grant": "non-zero",
+        "check": 0,
+        "kind": 0
+      }
+    },
+    {
+      "id": "GOS-CAP-002",
+      "name": "invalid kind refused, no registry entry",
+      "tier": "Provisionally-Proven + negative control",
+      "steps": [
+        "grant kind 99",
+        "grant kind -1"
+      ],
+      "expect": {
+        "grant": "refused/zero",
+        "liveDelta": 0
+      }
+    },
+    {
+      "id": "GOS-CAP-003",
+      "name": "revoke consumes; later check/kind fail closed",
+      "tier": "model + conformance",
+      "steps": [
+        "grant",
+        "revoke",
+        "check copied raw token",
+        "query kind"
+      ],
+      "expect": {
+        "check": "denied",
+        "kind": "denied-or-invalid"
+      }
+    },
+    {
+      "id": "GOS-CAP-004",
+      "name": "double revoke through raw ABI fails closed",
+      "tier": "negative conformance",
+      "steps": [
+        "grant",
+        "revoke",
+        "revoke same raw token"
+      ],
+      "expect": {
+        "secondRevoke": "fail-closed",
+        "resurrected": false
+      }
+    },
+    {
+      "id": "GOS-CAP-005",
+      "name": "zero/forged/stale/copied token cannot authorise gated operation",
+      "tier": "security conformance",
+      "steps": [
+        "attempt filesystem/shell/IPC with zero, forged, stale, copied-after-revoke tokens"
+      ],
+      "expect": {
+        "authorised": false
+      }
+    },
+    {
+      "id": "GOS-CAP-006",
+      "name": "registry full is explicit; no silent eviction",
+      "tier": "property/state-machine",
+      "steps": [
+        "set small max",
+        "grant to capacity",
+        "grant one more"
+      ],
+      "expect": {
+        "extraGrant": "refused",
+        "liveTokensStillValid": true
+      }
+    },
+    {
+      "id": "GOS-CAP-007",
+      "name": "set_max cannot shrink below live occupancy",
+      "tier": "property/state-machine",
+      "steps": [
+        "grant 2",
+        "set_max 1",
+        "check both",
+        "set_max 2"
+      ],
+      "expect": {
+        "shrink": "refused-or-defined-drain",
+        "tokensStillValid": true
+      }
+    },
+    {
+      "id": "GOS-CAP-008",
+      "name": "concurrent grant/check/revoke linearizability",
+      "tier": "chaos/concurrency provisional",
+      "steps": [
+        "parallel grant/check/revoke same and distinct tokens"
+      ],
+      "expect": {
+        "useAfterRevokeAuthorised": false,
+        "doubleConsumeAccepted": false
+      }
+    },
+    {
+      "id": "GOS-CAP-009",
+      "name": "Ephapax leak/double-consume rejected",
+      "tier": "Type-Safe negative witness",
+      "steps": [
+        "ephapax check tests/linearity-negative/LeakCapToken.eph",
+        "ephapax check tests/linearity-negative/DoubleRevoke.eph"
+      ],
+      "expect": {
+        "exit": "non-zero",
+        "errorContains": "not consumed or already consumed/use after consume (pin exact text when checker available)"
+      }
+    },
+    {
+      "id": "GOS-CAP-010",
+      "name": "peak occupancy and drift return to baseline",
+      "tier": "occupancy bench/evidence",
+      "steps": [
+        "record baseline live",
+        "grant N",
+        "record peak",
+        "revoke all",
+        "record drift"
+      ],
+      "expect": {
+        "peak": "baseline+N",
+        "drift": "baseline",
+        "reclaimed": "peak-drift"
+      }
+    },
+    {
+      "id": "GOS-CAP-011",
+      "name": "AOT core unavailable fails closed, no silent Zig fallback",
+      "tier": "hosting negative conformance",
+      "steps": [
+        "select ephapax-aot with AOT artefact missing/corrupt/version-mismatched",
+        "attempt grant/check"
+      ],
+      "expect": {
+        "authorised": false,
+        "fallbackToZig": false,
+        "error": "explicit unavailable/version error"
+      }
+    },
+    {
+      "id": "GOS-CAP-012",
+      "name": "JIT part cannot mint, grant, revoke or widen authority",
+      "tier": "security conformance (JIT on only)",
+      "steps": [
+        "enable JIT utility part",
+        "attempt mint/grant/revoke/set-max and wrong-kind use from JIT-compiled unit"
+      ],
+      "expect": {
+        "authorised": false,
+        "registryUnchanged": true
+      }
+    },
+    {
+      "id": "GOS-CAP-013",
+      "name": "revoke and policy-version change invalidate JIT units",
+      "tier": "security/lifecycle conformance (JIT on only)",
+      "steps": [
+        "compile JIT unit using a live token",
+        "revoke token",
+        "invoke unit",
+        "bump policy version",
+        "invoke unit"
+      ],
+      "expect": {
+        "useAfterRevokeAuthorised": false,
+        "stalePolicyUnitRejected": true
+      }
+    },
+    {
+      "id": "GOS-CAP-014",
+      "name": "JIT unavailable/disabled is explicit and bounded",
+      "tier": "hosting negative + occupancy (JIT on only)",
+      "steps": [
+        "request JIT where unavailable",
+        "run grant/check/revoke cycle with JIT on",
+        "record peak/drift including JIT cache"
+      ],
+      "expect": {
+        "silentDrop": false,
+        "failClosedOrDeclaredDegraded": true,
+        "driftReturnsToBaseline": true
+      }
+    }
+  ],
+  "jit": "off by default; when on, GOS-CAP-001..010 results must be identical and GOS-CAP-012..014 must pass"
+}

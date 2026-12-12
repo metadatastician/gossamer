@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
+//
+// Linear capability token boundary for the Ephapax-first root.
+//
+// Honest status: the token discipline is linear (grant mints, borrow to
+// check/query, revoke consumes), but the extern host functions still
+// reach the current Zig registry. The decided hosting route is an
+// AOT-compiled Ephapax core owning registry/policy, with any JIT part
+// behind it and unable to mint/grant/revoke/widen authority; see
+// ../HOSTING.md and ../MIGRATION.md. Neither is demonstrated yet.
+// Consumer modules must not receive authority as raw I64.
+
+module gossamer/ephapax/capabilities
+
+extern "gossamer" {
+  type CapToken
+  fn gossamer_cap_grant(resourceKind: I32): CapToken
+  fn gossamer_cap_check(token: &CapToken): I32
+  fn gossamer_cap_resource_kind(token: &CapToken): I32
+  fn gossamer_cap_revoke(token: CapToken): Unit
+  fn gossamer_cap_set_max(max: I32): I32
+  fn gossamer_cap_get_max(): I32
+}
+
+pub fn grant(resourceKind: I32): CapToken = gossamer_cap_grant(resourceKind)
+pub fn check(token: &CapToken): I32 = gossamer_cap_check(token)
+pub fn tokenResourceKind(token: &CapToken): I32 = gossamer_cap_resource_kind(token)
+pub fn revoke(token: CapToken): Unit = gossamer_cap_revoke(token)
+pub fn setCapMax(max: I32): I32 = gossamer_cap_set_max(max)
+pub fn getCapMax(): I32 = gossamer_cap_get_max()
+
+// Linearity witness: grant, borrow-check, consume by revoke.
+// Removing revoke must be rejected: "Linear variable not consumed".
+fn session(): I32 =
+  let! tok = grant(0)
+  let r = check(&tok)
+  let _u = revoke(tok)
+  r

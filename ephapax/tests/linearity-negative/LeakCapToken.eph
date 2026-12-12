@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MPL-2.0
+// Negative control: ephapax check MUST reject this file.
+// Do not add to positive source lists.
+module gossamer/ephapax/tests/negative
+
+extern "gossamer" {
+  type CapToken
+  fn gossamer_cap_grant(resourceKind: I32): CapToken
+  fn gossamer_cap_check(token: &CapToken): I32
+  fn gossamer_cap_revoke(token: CapToken): Unit
+}
+
+pub fn grant(resourceKind: I32): CapToken = gossamer_cap_grant(resourceKind)
+pub fn check(token: &CapToken): I32 = gossamer_cap_check(token)
+pub fn revoke(token: CapToken): Unit = gossamer_cap_revoke(token)
+
+fn leak(): I32 =
+  let! tok = grant(0)
+  check(&tok)
