@@ -37,7 +37,7 @@ extern fn gossamer_neighbors_free(e: *Endpoint) void;
 extern fn gossamer_neighbors_changed(e: *Endpoint) void;
 extern fn gossamer_neighbors_pins(e: *Endpoint) c_uint;
 extern fn gossamer_neighbors_merged(e: *Endpoint) c_int;
-extern fn gossamer_neighbors_drag(e: *Endpoint, x: c_int, y: c_int, w: c_int, h: c_int, drop: c_int) void;
+extern fn gossamer_neighbors_drag(e: *Endpoint, x: c_int, y: c_int, w: c_int, h: c_int, drop: c_int) c_int;
 extern fn gossamer_neighbors_action(e: *Endpoint, event: c_int) void;
 extern fn gossamer_neighbors_detach(e: *Endpoint) void;
 const Joint = struct { leader: *Frame, edge: Edge };
@@ -79,6 +79,32 @@ fn gap(a: Rect, b: Rect, e: Edge) c_int {
 fn overlap(a: Rect, b: Rect, e: Edge) c_int {
     return if (e.horizontal()) @min(a.y + a.h, b.y + b.h) - @max(a.y, b.y) else @min(a.x + a.w, b.x + b.w) - @max(a.x, b.x);
 }
+// GTK measures the badge after applying its preview style. Anchor the final
+// allocation to the shared x coordinate, including when the label changes size.
+fn allocateStacked(overlay: Widget, child: Widget, allocation: *c.GtkAllocation, f: *Frame) callconv(.c) c_int {
+    if (child != f.seam) return 0;
+    const center = f.stack_center orelse return 0;
+    var x: c_int = 0;
+    var y: c_int = 0;
+    _ = c.gtk_widget_translate_coordinates(overlay, f.window(), 0, 0, &x, &y);
+    var natural: c.GtkRequisition = undefined;
+    c.gtk_widget_get_preferred_size(child, null, &natural);
+    const width = c.gtk_widget_get_allocated_width(overlay);
+    const height = c.gtk_widget_get_allocated_height(overlay);
+    allocation.* = .{
+        .x = std.math.clamp(center - x - @divTrunc(natural.width, 2), 0, @max(0, width - natural.width)),
+        .y = if (overlay == f.overlay) height - natural.height else 0,
+        .width = natural.width,
+        .height = natural.height,
+    };
+    return 1;
+}
+fn setStackCenter(f: *Frame, center: ?c_int) void {
+    if (f.stack_center != center) {
+        f.stack_center = center;
+        c.gtk_widget_queue_allocate(c.gtk_widget_get_parent(f.seam));
+    }
+}
 /// Place both halves at the same point on their common edge, even when
 /// the frames differ in height or their title bars are offset.
 fn positionSeam(f: *Frame, edge: Edge, merged: bool) void {
@@ -95,18 +121,20 @@ fn positionSeam(f: *Frame, edge: Edge, merged: bool) void {
         .bottom => c.GTK_ALIGN_END,
         else => if (merged) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START,
     });
+    if (!edge.horizontal() and !merged) {
+        const a = bounds(f.window());
+        const b = bounds(f.peer().window());
+        setStackCenter(f, @divFloor(@max(a.x, b.x) + @min(a.x + a.w, b.x + b.w), 2) - a.x);
+        return;
+    }
+    setStackCenter(f, null);
     if (merged) return;
     const a = contentBounds(f);
     const b = contentBounds(f.peer());
     var natural: c.GtkRequisition = undefined;
     c.gtk_widget_get_preferred_size(seam, null, &natural);
-    if (edge.horizontal()) {
-        const middle = @divFloor(@max(a.y, b.y) + @min(a.y + a.h, b.y + b.h), 2);
-        c.gtk_widget_set_margin_top(seam, std.math.clamp(middle - a.y - @divTrunc(natural.height, 2), 0, @max(0, a.h - natural.height)));
-    } else {
-        const middle = @divFloor(@max(a.x, b.x) + @min(a.x + a.w, b.x + b.w), 2);
-        c.gtk_widget_set_margin_start(seam, std.math.clamp(middle - a.x - @divTrunc(natural.width, 2), 0, @max(0, a.w - natural.width)));
-    }
+    const middle = @divFloor(@max(a.y, b.y) + @min(a.y + a.h, b.y + b.h), 2);
+    c.gtk_widget_set_margin_top(seam, std.math.clamp(middle - a.y - @divTrunc(natural.height, 2), 0, @max(0, a.h - natural.height)));
 }
 fn contentBounds(f: *Frame) Rect {
     var x: c_int = 0;
@@ -194,8 +222,9 @@ pub const Session = struct {
                 continue;
             }
             c.gtk_widget_show(f.seam);
+            showReleaseCue(f, s.clip == null, joint.leader == f, e);
             positionSeam(f, e, s.pane != null);
-            c.gtk_widget_set_tooltip_text(f.seam, if (s.pane != null) "Split the two windows" else if (s.clip != null) "Clipped seam: Unclip or Merge" else "Release the title to clip these edges");
+            c.gtk_widget_set_tooltip_text(f.seam, if (s.pane != null) "Split the two windows" else if (s.clip != null) "Clipped seam: Unclip or Merge" else null);
             c.gtk_widget_set_visible(f.unclip, @intFromBool(s.clip != null and s.pane == null));
             c.gtk_widget_set_visible(f.merge, @intFromBool(s.clip != null and s.pane == null));
             const available = !f.anyLock() and !f.peer().anyLock();
@@ -270,6 +299,7 @@ pub const Frame = struct {
     overlay: Widget = undefined,
     seam: Widget = undefined,
     icon: Widget = undefined,
+    cue_label: Widget = undefined,
     grip: Widget = undefined,
     locks_button: Widget = undefined,
     checks: [5]Widget = undefined,
@@ -290,6 +320,7 @@ pub const Frame = struct {
     endpoint: ?*Endpoint = null,
     remote_edge: ?Edge = null,
     remote_tab: bool = false,
+    stack_center: ?c_int = null,
     last_pointer: Point = .{ .x = 0, .y = 0 },
     fn window(f: *Frame) Widget {
         return f.handle.webview.window;
@@ -337,7 +368,7 @@ pub const Frame = struct {
         }
         f.drag = null;
     }
-    fn previewAt(f: *Frame, a: Rect) void {
+    fn previewAt(f: *Frame, a: Rect) c_int {
         const s = f.session;
         const old = s.preview;
         s.preview = null;
@@ -354,15 +385,25 @@ pub const Frame = struct {
                 s.preview = .{ .leader = f, .edge = edge };
             }
         }
-        s.draw();
+        if (s.preview) |joint| {
+            if (!joint.edge.horizontal()) return a.y + gap(a, bounds(f.peer().window()), joint.edge);
+        }
+        return a.y;
     }
-    fn translate(f: *Frame, origin: Rect, x: c_int, y: c_int) Rect {
+    fn translate(f: *Frame, origin: Rect, x: c_int, y: c_int, preview: bool) Rect {
         const paired = f.session.clip != null and f.session.pane == null;
         const p = f.peer();
         const pins = if (f.endpoint) |e| gossamer_neighbors_pins(e) else 0;
         var a = origin;
         a.x = if (f.locks.x) f.pin.x else if (pins & 2 != 0 or (paired and p.locks.x)) origin.x else x;
         a.y = if (f.locks.y) f.pin.y else if (pins & 4 != 0 or (paired and p.locks.y)) origin.y else y;
+        // Keep hit testing tied to the pointer. Move the native window once,
+        // to the contact position while in range or to the pointer otherwise.
+        const local_preview = preview and !f.independent and !paired and f.session.pane == null;
+        if (local_preview) a.y = f.previewAt(a);
+        if (preview) {
+            if (f.endpoint) |ep| a.y = gossamer_neighbors_drag(ep, a.x, a.y, a.w, a.h, 0);
+        }
         place(f.window(), a.x, a.y);
         if (paired) {
             const offset = f.session.offset;
@@ -375,6 +416,7 @@ pub const Frame = struct {
             p.last.y = py;
         }
         f.last = a;
+        if (local_preview) f.session.draw();
         return a;
     }
     pub fn constrain(f: *Frame, proposed: Size) Size {
@@ -462,9 +504,7 @@ fn advance(f: *Frame, rx: f64, ry: f64) Rect {
         if (direction.x < 0 or direction.y < 0) place(f.window(), x, y);
         return bounds(f.window());
     }
-    const a = f.translate(d.rect, d.rect.x + dx, d.rect.y + dy);
-    if (f.endpoint) |e| gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 0) else if (!f.independent and f.session.clip == null and f.session.pane == null) f.previewAt(a);
-    return a;
+    return f.translate(d.rect, d.rect.x + dx, d.rect.y + dy, true);
 }
 // On XWayland the native header and WebKit may own different input windows.
 // Sample only during a pressed drag so crossing that boundary or releasing
@@ -537,6 +577,7 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     }
     if (keyval != c.GDK_KEY_Escape or f.drag == null) return 0;
     const d = f.drag.?;
+    if (d.resizing) c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h) else _ = f.translate(d.rect, d.rect.x, d.rect.y, false);
     f.drag = null;
     if (d.resize) |direction| {
         c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h);
@@ -619,11 +660,58 @@ fn mergeViews(s: *Session) bool {
     s.draw();
     return true;
 }
-fn jigsaw(_: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
+// Both edges light up only during the snap preview. Keep the instruction
+// on the frame being dragged, with its glyph nearest the matching edge.
+fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
+    const parent = if (edge == .top) c.gtk_window_get_titlebar(@ptrCast(f.window())) else f.overlay;
+    if (c.gtk_widget_get_parent(f.seam) != parent) {
+        _ = c.g_object_ref(f.seam);
+        c.gtk_container_remove(@ptrCast(c.gtk_widget_get_parent(f.seam)), f.seam);
+        c.gtk_overlay_add_overlay(@ptrCast(parent), f.seam);
+        c.g_object_unref(f.seam);
+    }
+    c.gtk_overlay_set_overlay_pass_through(@ptrCast(parent), f.seam, @intFromBool(preview));
+    const style = c.gtk_widget_get_style_context(f.seam);
+    if (preview) c.gtk_style_context_add_class(style, "gossamer-clip-ready") else c.gtk_style_context_remove_class(style, "gossamer-clip-ready");
+    // A clipped top seam remains clickable above the title's drag line.
+    if (edge == .top and !preview) c.gtk_style_context_add_class(style, "top-clipped") else c.gtk_style_context_remove_class(style, "top-clipped");
+    const icon_size: c_int = if (preview) 32 else 20;
+    const stacked = !edge.horizontal() and preview;
+    if (stacked) c.gtk_style_context_add_class(style, "stacked") else c.gtk_style_context_remove_class(style, "stacked");
+    c.gtk_widget_set_size_request(f.icon, icon_size, if (stacked) 16 else icon_size);
+    const box = c.gtk_widget_get_parent(f.icon);
+    c.gtk_orientable_set_orientation(@ptrCast(box), if (stacked) c.GTK_ORIENTATION_VERTICAL else c.GTK_ORIENTATION_HORIZONTAL);
+    c.gtk_box_set_spacing(@ptrCast(box), if (stacked) 0 else 6);
+    c.gtk_widget_set_visible(f.cue_label, @intFromBool(preview and dragging));
+    if (preview and dragging) {
+        c.gtk_box_reorder_child(@ptrCast(box), f.icon, if (edge == .right or edge == .bottom) 1 else 0);
+    }
+}
+fn jigsaw(icon: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
     const j = f.session.clip orelse f.session.preview;
     const tab = if (f.independent) f.remote_tab else if (j) |joint| joint.leader == f else return 0;
     const edge = if (f.independent) f.remote_edge orelse return 0 else if (tab) j.?.edge else j.?.edge.opposite();
-    c.cairo_translate(cr, 10, 10);
+    const width: f64 = @floatFromInt(c.gtk_widget_get_allocated_width(icon));
+    const height: f64 = @floatFromInt(c.gtk_widget_get_allocated_height(icon));
+    // Draw the same puzzle outline clipped at its waist in each facing window.
+    if (!edge.horizontal() and c.gtk_style_context_has_class(c.gtk_widget_get_style_context(f.seam), "stacked") != 0) {
+        c.cairo_translate(cr, width / 2, if (edge == .top) 0 else height);
+        c.cairo_set_source_rgb(cr, 0.05, 0.40, 0.33);
+        c.cairo_move_to(cr, -12, 12);
+        c.cairo_line_to(cr, -12, 0);
+        c.cairo_line_to(cr, -4, 0);
+        c.cairo_curve_to(cr, -4, -3, -8, -5, -7, -9);
+        c.cairo_curve_to(cr, -5, -16, 5, -16, 7, -9);
+        c.cairo_curve_to(cr, 8, -5, 4, -3, 4, 0);
+        c.cairo_line_to(cr, 12, 0);
+        c.cairo_line_to(cr, 12, 12);
+        c.cairo_close_path(cr);
+        c.cairo_fill(cr);
+        return 0;
+    }
+    c.cairo_translate(cr, width / 2, height / 2);
+    const scale = @min(width, height) / 20;
+    c.cairo_scale(cr, scale, scale);
     c.cairo_rotate(cr, switch (edge) {
         .right => 0,
         .left => std.math.pi,
@@ -650,7 +738,7 @@ fn menu(button: Widget) Widget {
 }
 fn install(f: *Frame) void {
     const w = f.window();
-    const header = c.gtk_window_get_titlebar(@ptrCast(w));
+    const header = f.handle.webview.header.?;
     const title = c.gtk_event_box_new();
     const label = c.gtk_label_new(null);
     c.gtk_label_set_ellipsize(@ptrCast(label), c.PANGO_ELLIPSIZE_END);
@@ -687,7 +775,13 @@ fn install(f: *Frame) void {
     f.icon = c.gtk_drawing_area_new().?;
     c.gtk_widget_set_size_request(f.icon, 20, 20);
     connect(f.icon, "draw", &jigsaw, f);
-    c.gtk_button_set_image(@ptrCast(f.seam), f.icon);
+    const badge = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    f.cue_label = c.gtk_label_new("Release to clip").?;
+    c.gtk_widget_set_no_show_all(f.cue_label, 1);
+    c.gtk_container_add(@ptrCast(badge), f.icon);
+    c.gtk_container_add(@ptrCast(badge), f.cue_label);
+    c.gtk_container_add(@ptrCast(f.seam), badge);
+    c.gtk_widget_show(badge);
     c.atk_object_set_name(c.gtk_widget_get_accessible(f.seam), "Window seam");
     c.gtk_widget_set_no_show_all(f.seam, 1);
     const actions = menu(f.seam);
@@ -699,6 +793,8 @@ fn install(f: *Frame) void {
         connect(b, "clicked", &action, f);
     }
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.seam);
+    connect(f.overlay, "get-child-position", &allocateStacked, f);
+    connect(c.gtk_window_get_titlebar(@ptrCast(w)).?, "get-child-position", &allocateStacked, f);
     c.gtk_widget_show(f.icon);
     connect(w, "event", &resizeBorder, f);
     f.handle.webview.frame = f;
@@ -771,7 +867,20 @@ fn configured(_: Widget, _: *c.GdkEventConfigure, f: *Frame) callconv(.c) c_int 
 }
 fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
-    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; }", -1, null);
+    const css =
+        \\window.gossamer-frame-pair, window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; padding: 0; border-width: 0; }
+        \\button.top-clipped { min-height: 0; padding: 0 10px; border-width: 0 1px 1px; }
+        \\button.gossamer-clip-ready:disabled {
+        \\  background-image: none; background-color: #ffe17a; color: #18252a;
+        \\  border: 2px solid #18252a; border-radius: 8px; padding: 4px 8px;
+        \\  opacity: 1; box-shadow: none; text-shadow: none; font-weight: bold;
+        \\}
+        \\button.gossamer-clip-ready.stacked:disabled {
+        \\  min-height: 0; padding: 0 8px; border-width: 0 1px; border-radius: 0;
+        \\}
+        \\button.gossamer-clip-ready:disabled label { color: #18252a; opacity: 1; }
+    ;
+    _ = c.gtk_css_provider_load_from_data(style, css, -1, null);
     const display_screen = c.gtk_widget_get_screen(w);
     c.gtk_style_context_add_provider_for_screen(display_screen, @ptrCast(style), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     s.style_provider = style;
@@ -832,25 +941,27 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
         c.gtk_widget_hide(f.seam);
         return;
     };
+    showReleaseCue(f, phase == 1, f.remote_tab, e);
     c.gtk_widget_show(f.seam);
     c.gtk_widget_set_margin_start(f.seam, 0);
     c.gtk_widget_set_margin_top(f.seam, 0);
     c.gtk_widget_set_halign(f.seam, if (e == .right) c.GTK_ALIGN_END else if (!e.horizontal() and phase == 3) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START);
     c.gtk_widget_set_valign(f.seam, if (e == .bottom) c.GTK_ALIGN_END else if (e.horizontal() and phase == 3) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START);
-    if (phase != 3) {
+    setStackCenter(f, if (!e.horizontal() and phase != 3) center else null);
+    if (e.horizontal() and phase != 3) {
         var x: c_int = 0;
         var y: c_int = 0;
-        _ = c.gtk_widget_translate_coordinates(f.overlay, f.window(), 0, 0, &x, &y);
+        _ = c.gtk_widget_translate_coordinates(c.gtk_widget_get_parent(f.seam), f.window(), 0, 0, &x, &y);
         var natural: c.GtkRequisition = undefined;
         c.gtk_widget_get_preferred_size(f.seam, null, &natural);
-        if (e.horizontal()) c.gtk_widget_set_margin_top(f.seam, @max(0, center - y - @divTrunc(natural.height, 2))) else c.gtk_widget_set_margin_start(f.seam, @max(0, center - x - @divTrunc(natural.width, 2)));
+        c.gtk_widget_set_margin_top(f.seam, @max(0, center - y - @divTrunc(natural.height, 2)));
     }
     c.gtk_widget_set_visible(f.merge, @intFromBool(phase == 2));
     c.gtk_widget_set_sensitive(f.merge, can_merge);
     c.gtk_widget_set_visible(f.unclip, @intFromBool(phase == 2));
     c.gtk_widget_set_visible(f.split, @intFromBool(phase == 3));
     c.gtk_widget_set_sensitive(f.seam, @intFromBool(phase >= 2));
-    c.gtk_widget_set_tooltip_text(f.seam, if (phase == 1) "Release to clip" else if (phase == 2) "Clipped seam: Unclip or Merge" else "Split the two windows");
+    c.gtk_widget_set_tooltip_text(f.seam, if (phase == 1) null else if (phase == 2) "Clipped seam: Unclip or Merge" else "Split the two windows");
     c.gtk_widget_queue_draw(f.icon);
 }
 

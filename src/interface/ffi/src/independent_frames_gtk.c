@@ -146,18 +146,19 @@ static int overlap(Rect a, Rect b, enum Edge e) {
 static gboolean fits(Rect a, Rect b, enum Edge e, int tolerance) {
     return ABS(gap(a, b, e)) <= tolerance && overlap(a, b, e) >= 48;
 }
-static void paint(Endpoint *s) {
+static void paint_at(Endpoint *s, Rect a) {
     Neighbor *p = peer(s);
     if (!p || s->phase == IDLE || s->phase == EMBEDDED_GUEST) {
         s->paint(s->context, -1, s->phase == EMBEDDED_GUEST ? 3 : 0, 0, 0, 0);
         return;
     }
-    Rect a = bounds(s), b = p->rect;
+    Rect b = p->rect;
     int center = horizontal(s->edge) ? (MAX(a.y, b.y) + MIN(a.y + a.h, b.y + b.h)) / 2 - a.y
                                      : (MAX(a.x, b.x) + MIN(a.x + a.w, b.x + b.w)) / 2 - a.x;
     int mode = merged(s) ? 3 : (s->phase == CLIPPED ? 2 : 1);
     s->paint(s->context, s->edge, mode, s->tab, !((flags(s) | p->flags) & LOCKED_SHAPE), center);
 }
+static void paint(Endpoint *s) { paint_at(s, bounds(s)); }
 static void place(Endpoint *s, int x, int y) {
     GdkWindow *w = gtk_widget_get_window(s->window);
     if (w)
@@ -495,9 +496,9 @@ unsigned gossamer_neighbors_pins(Endpoint *s) {
     return s->phase == CLIPPED && p ? p->flags & (PIN_X | PIN_Y) : 0;
 }
 int gossamer_neighbors_merged(Endpoint *s) { return merged(s); }
-void gossamer_neighbors_drag(Endpoint *s, int x, int y, int w, int h, gboolean drop) {
+int gossamer_neighbors_drag(Endpoint *s, int x, int y, int w, int h, gboolean drop) {
     if (joined(s) || s->phase == OFFERED)
-        return;
+        return y;
     Rect a = {x, y, w, h};
     const char *best = NULL;
     enum Edge edge = LEFT;
@@ -527,12 +528,14 @@ void gossamer_neighbors_drag(Endpoint *s, int x, int y, int w, int h, gboolean d
     }
     if (best) {
         choose(s, best, edge, AIM, TRUE);
-        if (drop) {
+        if (drop || !horizontal(edge)) {
             Rect b = peer(s)->rect;
             if (horizontal(edge))
                 a.x += gap(a, b, edge);
             else
                 a.y += gap(a, b, edge);
+        }
+        if (drop) {
             place(s, a.x, a.y);
             s->phase = OFFERED;
             send_msg(s, best, OFFER, a, edge, 0);
@@ -540,7 +543,8 @@ void gossamer_neighbors_drag(Endpoint *s, int x, int y, int w, int h, gboolean d
         } else
             send_msg(s, best, PREVIEW, a, edge, 0);
     }
-    paint(s);
+    paint_at(s, a);
+    return a.y;
 }
 void gossamer_neighbors_action(Endpoint *s, int intent) {
     if (intent == 5)

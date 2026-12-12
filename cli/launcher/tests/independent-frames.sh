@@ -41,12 +41,23 @@ alive_view() {
 }
 mapped() { xwininfo -id "$1" | grep -q 'Map State: IsViewable'; }
 hidden() { ! mapped "$1"; }
+touching_vertically() {
+    local ax ay aw ah bx by bw bh
+    read -r ax ay aw ah <<< "$(rect "$1")"
+    read -r bx by bw bh <<< "$(rect "$2")"
+    (( ay + ah == by || by + bh == ay ))
+}
 drag() {
     local x y w h
     read -r x y w h <<< "$(rect "$1")"
     x=$((x+w/2)); y=$((y+24))
     xdotool windowfocus "$1" mousemove "$x" "$y" sleep .1 mousedown 1 sleep .1 \
-        mousemove "$((x+$2))" "$((y+$3))" sleep .3 mouseup 1 sleep .3
+        mousemove "$((x+$2))" "$((y+$3))" sleep .3
+    if [[ -n ${4:-} ]] && ! expect touching_vertically "$1" "$4"; then
+        xdotool mouseup 1
+        return 1
+    fi
+    xdotool mouseup 1 sleep .3
 }
 key() { xdotool windowfocus "$1" key --clearmodifiers "ctrl+alt+$2" sleep .3; }
 position() { [[ $(rect "$1") == "$2 $3 $4 $5" ]]; }
@@ -97,7 +108,9 @@ for edge in right bottom left top; do
     fi
     if [[ $leading != "$a" ]]; then dx=$((-dx));dy=$((-dy));fi
     sleep .4
-    drag "$a" "$dx" "$dy"
+    vertical_peer=
+    if (( dy != 0 )); then vertical_peer=$b; fi
+    drag "$a" "$dx" "$dy" "$vertical_peer"
     read -r x y bw bh <<< "$(rect "$b")"
     drag "$a" 11 9
     expect position "$b" "$((x+11))" "$((y+9))" "$bw" "$bh"

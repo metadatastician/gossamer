@@ -162,7 +162,10 @@ use `GDK_BACKEND=x11 gossamer run --pair`.
 
 Drag the *title text* of one
 window towards the other window's left, right, top or bottom edge. When the
-matching jigsaw marks appear, release the pointer to clip. Drag either title
+matching jigsaw marks light up and the dragged window says *Release to clip*,
+release the pointer to clip. When stacking windows, the lower title bar and
+upper bottom edge form one jigsaw while the pointer is still held. Pull away
+to cancel, or release to keep them clipped. Drag either title
 to move both frames. Click the jigsaw at the seam and choose *Unclip* to
 leave the windows where they are, or *Merge* to share one frame. In the shared
 frame, click the seam and choose *Split* to recover the two live views.
