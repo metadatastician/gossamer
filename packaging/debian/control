@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
 
 Package: gossamer
-Version: 0.3.0
+Version: 0.3.0-1~beta1
 Section: libs
 Priority: optional
 Architecture: amd64

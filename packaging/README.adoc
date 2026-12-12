@@ -8,7 +8,7 @@ Subdirectories cover `debian/` (APT), `flatpak/` (Flatpak/Flathub), `macos/` (no
 On amd64, `just package-deb` runs the release builds and stages the binary
 package in `dist/linux/`. Install `patchelf` alongside the Zig, GTK/WebKit,
 Ephapax and static Wasmtime build dependencies used by the Linux packaging job.
-Install the resulting package with `sudo apt install ./dist/linux/gossamer_0.3.0_amd64.deb`.
+Install the resulting package with `sudo apt install ./dist/linux/gossamer_0.3.0-1~beta1_amd64.deb`.
 
 From a graphical session, launch the bundled Hello project:
 
