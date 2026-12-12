@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
+//
+// Pure capability policy decisions for the Ephapax-first root.
+// No registry storage and no host calls live here: this module is the
+// decision function the future Ephapax registry must use, written only
+// with constructs already present in Gossamer Ephapax sources
+// (data, if, match, I32 arithmetic).
+
+module gossamer/ephapax/capabilities/policy
+
+pub data Decision =
+  | Allow
+  | DenyInvalidKind
+  | DenyRegistryFull
+  | DenyShrinkBelowLive
+  | DenyRevokedOrUnknown
+  | DenyWrongKind
+
+pub fn decisionCode(d: Decision): I32 =
+  match d of
+    | Allow => 0
+    | DenyInvalidKind => 1
+    | DenyRegistryFull => 2
+    | DenyShrinkBelowLive => 3
+    | DenyRevokedOrUnknown => 4
+    | DenyWrongKind => 5
+  end
+
+// Resource kinds matching src/core/Capabilities.eph / Types.idr.
+pub fn resourceFilesystem(): I32 = 0
+pub fn resourceNetwork(): I32 = 1
+pub fn resourceShell(): I32 = 2
+pub fn resourceClipboard(): I32 = 3
+pub fn resourceNotification(): I32 = 4
+pub fn resourceTray(): I32 = 5
+pub fn resourceGroove(): I32 = 6
+
+pub fn validKind(kind: I32): I32 =
+  if kind < 0 then 0
+  else if kind > 6 then 0
+  else 1
+
+pub fn grantDecision(kind: I32, live: I32, maxLive: I32): Decision =
+  if validKind(kind) == 0 then DenyInvalidKind
+  else if live < 0 then DenyRegistryFull
+  else if maxLive < 1 then DenyRegistryFull
+  else if live >= maxLive then DenyRegistryFull
+  else Allow
+
+// present: 1 if token is in the active registry, else 0.
+// tokenKind/requiredKind are compared only for a present token.
+pub fn checkDecision(present: I32, tokenKind: I32, requiredKind: I32): Decision =
+  if present == 0 then DenyRevokedOrUnknown
+  else if tokenKind == requiredKind then Allow
+  else DenyWrongKind
+
+pub fn setMaxDecision(live: I32, requestedMax: I32): Decision =
+  if requestedMax < 1 then DenyShrinkBelowLive
+  else if requestedMax < live then DenyShrinkBelowLive
+  else Allow
+
+// Occupancy arithmetic: peak is a high-water mark, drift is what remains
+// live after a phase, reclaimed = peak - drift. This is not a cost bound.
+pub fn peakAfter(peak: I32, live: I32): I32 =
+  if live > peak then live else peak
+
+pub fn reclaimed(peak: I32, drift: I32): I32 =
+  if peak > drift then peak - drift else 0
