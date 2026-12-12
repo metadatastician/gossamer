@@ -91,7 +91,7 @@ build-launcher-release: build-ffi-release
 
 # Restricted Ephapax host and guest for packaged frame pairs.
 build-frame-session-release: build-ffi-release
-    cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe -Dframe-session=true
+    cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dframe-session=true
 
 # Build everything (FFI + CLI + check)
 build: build-ffi build-cli check
