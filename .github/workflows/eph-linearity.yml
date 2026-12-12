@@ -13,7 +13,7 @@ on:
       - 'cli/src/Main.eph'
       - 'cli/launcher/**'
       - 'src/interface/ffi/**'
-      - 'src/interface/Gossamer/ABI/FrameSession.idr'
+      - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
       - '.github/workflows/eph-linearity.yml'
   push:
@@ -24,7 +24,7 @@ on:
       - 'cli/src/Main.eph'
       - 'cli/launcher/**'
       - 'src/interface/ffi/**'
-      - 'src/interface/Gossamer/ABI/FrameSession.idr'
+      - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
       - '.github/workflows/eph-linearity.yml'
 

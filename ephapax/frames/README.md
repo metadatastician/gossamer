@@ -35,7 +35,7 @@ from the current directory. Both views get the ordinary Gossamer IPC
 bridge. A missing guest or unsupported display fails the pair command.
 
 Idris 2 specifies the slot and event contract in
-`src/interface/Gossamer/ABI/FrameSession.idr`. Run `scripts/check-eph-linearity.sh`
+`src/interface/abi/WindowStateMachine.idr`. Run `scripts/check-eph-linearity.sh`
 with the pinned compiler for the ownership checks and emitted guest
 verification. The hosted gate also builds libgossamer and the host,
 then runs the lifecycle and layout Xvfb regressions. The session uses
