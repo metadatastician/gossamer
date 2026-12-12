@@ -32,8 +32,10 @@ ln -s "$work/link-input/usr/lib" third_party/gossamer/src/interface/ffi/zig-out/
 (cd src/interface/ffi && zig build -j2 -Doptimize=ReleaseFast)
 cargo build --release --locked -j2 --manifest-path src/host/Cargo.toml
 install -m755 src/host/target/release/paint-type "$inputs/paint-type"
-decoder=(src/host/target/release/deps/libptype_format-*.rlib)
-rustc --edition=2021 --extern "ptype_format=${decoder[0]}" \
+# Build the self-contained format library at a stable path on every runner.
+rustc --edition=2021 --crate-name ptype_format --crate-type rlib \
+    src/ptype_format/src/lib.rs -o "$work/libptype_format.rlib"
+rustc --edition=2021 --extern "ptype_format=$work/libptype_format.rlib" \
     "$driver/document.rs" -o "$inputs/check-document"
 cc -std=c11 -Wall -Wextra -Werror "$driver/ui.c" -o "$inputs/paint-controls" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
 (cd "$inputs" && sha256sum paint-type paint-controls check-document "$old" > SHA256SUMS && cat SHA256SUMS)
