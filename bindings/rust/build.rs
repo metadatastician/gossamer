@@ -144,7 +144,7 @@ fn verify_zig_version(zig: &OsStr) {
     }
 }
 
-/// Compiles the Gossamer Zig sources into `library_dir` for Rust linking.
+/// Compiles Gossamer and its GTK neighbor adapter into `library_dir` for Rust linking.
 ///
 /// GTK and WebKitGTK compiler flags come from `pkg-config`; Zig writes its
 /// local and global caches under `library_dir` as part of the build.
@@ -167,6 +167,7 @@ fn compile_native_library(zig: &OsString, source_dir: &Path, library_dir: &Path,
         .args([
             "build-lib",
             "src/main.zig",
+            "src/independent_frames_gtk.c",
             "-static",
             "-OReleaseSafe",
             "-fcompiler-rt",

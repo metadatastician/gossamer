@@ -41,7 +41,7 @@ extern fn gossamer_neighbors_drag(e: *Endpoint, x: c_int, y: c_int, w: c_int, h:
 extern fn gossamer_neighbors_action(e: *Endpoint, event: c_int) void;
 extern fn gossamer_neighbors_detach(e: *Endpoint) void;
 const Joint = struct { leader: *Frame, edge: Edge };
-const Drag = struct { root: Point, rect: Rect, size: Size, resizing: bool };
+const Drag = struct { root: Point, rect: Rect, size: Size, resize: ?Point };
 const labels = [_][*:0]const u8{ "Lock X position", "Lock Y position", "Lock width", "Lock height", "Keep aspect ratio" };
 
 fn connect(w: Widget, name: [*:0]const u8, callback: anytype, frame: *Frame) void {
@@ -402,22 +402,64 @@ pub const Frame = struct {
         return .{ .w = w, .h = h };
     }
 };
-fn press(widget: Widget, e: *c.GdkEventButton, f: *Frame) callconv(.c) c_int {
-    if (e.button != 1 or e.type != c.GDK_BUTTON_PRESS or f.handle.guard != .free) return 0;
-    if (widget == f.grip and (f.isMerged() or c.gtk_window_get_resizable(@ptrCast(f.window())) == 0)) return 1;
-    f.drag = .{ .root = .{ .x = @intFromFloat(e.x_root), .y = @intFromFloat(e.y_root) }, .rect = bounds(f.window()), .size = size(f.window()), .resizing = widget == f.grip };
+fn startDrag(f: *Frame, e: *const c.GdkEventButton, resize: ?Point) void {
+    f.drag = .{ .root = .{ .x = @intFromFloat(e.x_root), .y = @intFromFloat(e.y_root) }, .rect = bounds(f.window()), .size = size(f.window()), .resize = resize };
     f.last_pointer = f.drag.?.root;
     if (f.timer == 0) f.timer = c.g_timeout_add(16, &trackDrag, f);
+}
+
+fn press(widget: Widget, e: *c.GdkEventButton, f: *Frame) callconv(.c) c_int {
+    if (e.button != 1 or e.type != c.GDK_BUTTON_PRESS or f.handle.guard != .free) return 0;
+    const grip = widget == f.grip;
+    if (grip and (f.isMerged() or c.gtk_window_get_resizable(@ptrCast(f.window())) == 0)) return 1;
+    startDrag(f, e, if (grip) .{ .x = 1, .y = 1 } else null);
     c.gtk_widget_grab_focus(widget);
     return 1;
 }
+
+// Use GTK's border hit targets and cursors. XWayland may decline the
+// window-manager resize request, so drive the drag through the same path
+// that already keeps Gossamer's X11 frame geometry and locks in sync.
+fn resizeBorder(window: Widget, event: *const anyopaque, f: *Frame) callconv(.c) c_int {
+    if (gdk_event_get_event_type(event) != c.GDK_BUTTON_PRESS or
+        gtk_get_event_widget(event) != window or
+        gdk_event_get_window(event) == c.gtk_widget_get_window(window)) return 0;
+    const e: *const c.GdkEventButton = @ptrCast(@alignCast(event));
+    if (e.button != 1 or f.handle.guard != .free or c.gtk_window_get_resizable(@ptrCast(window)) == 0) return 0;
+
+    const r = bounds(window);
+    const x = @as(c_int, @intFromFloat(e.x_root)) - r.x;
+    const y = @as(c_int, @intFromFloat(e.y_root)) - r.y;
+    const border = gtk.resize_border_width;
+    const side = edgeDirection(x, r.w, border);
+    const end = edgeDirection(y, r.h, border);
+    if (side == 0 and end == 0) return 0;
+
+    var corner: c_int = border;
+    c.gtk_widget_style_get(window, "decoration-resize-handle", &corner, @as(?*anyopaque, null));
+    startDrag(f, e, .{
+        .x = if (end != 0) edgeDirection(x, r.w, @min(corner, @divTrunc(r.w, 2))) else side,
+        .y = if (side != 0) edgeDirection(y, r.h, @min(corner, @divTrunc(r.h, 2))) else end,
+    });
+    return 1;
+}
+
+fn edgeDirection(position: c_int, extent: c_int, span: c_int) c_int {
+    if (position < span) return -1;
+    if (position >= extent - span) return 1;
+    return 0;
+}
+
 fn advance(f: *Frame, rx: f64, ry: f64) Rect {
     const d = f.drag.?;
     const dx = @as(c_int, @intFromFloat(rx)) - d.root.x;
     const dy = @as(c_int, @intFromFloat(ry)) - d.root.y;
-    if (d.resizing) {
-        const shape = f.constrain(.{ .w = d.size.w + dx, .h = d.size.h + dy });
+    if (d.resize) |direction| {
+        const shape = f.constrain(.{ .w = d.size.w + direction.x * dx, .h = d.size.h + direction.y * dy });
         c.gtk_window_resize(@ptrCast(f.window()), shape.w, shape.h);
+        const x = if (direction.x < 0 and !f.locks.x) d.rect.x + d.size.w - shape.w else d.rect.x;
+        const y = if (direction.y < 0 and !f.locks.y) d.rect.y + d.size.h - shape.h else d.rect.y;
+        if (direction.x < 0 or direction.y < 0) place(f.window(), x, y);
         return bounds(f.window());
     }
     const a = f.translate(d.rect, d.rect.x + dx, d.rect.y + dy);
@@ -437,7 +479,13 @@ fn trackDrag(data: ?*anyopaque) callconv(.c) c_int {
         var mask: c.GdkModifierType = 0;
         _ = c.gdk_window_get_device_position(c.gdk_screen_get_root_window(c.gtk_widget_get_screen(f.window())), pointer, &x, &y, &mask);
         if (mask & c.GDK_BUTTON1_MASK == 0) {
-            finish(f, @floatFromInt(x), @floatFromInt(y));
+            if (f.drag.?.resize != null) {
+                // The pointer can move after the button is released but
+                // before XWayland reports it. Keep the last held geometry.
+                f.drag = null;
+            } else {
+                finish(f, @floatFromInt(x), @floatFromInt(y));
+            }
         } else {
             if (f.last_pointer.x != x or f.last_pointer.y != y) {
                 f.last_pointer = .{ .x = x, .y = y };
@@ -457,8 +505,8 @@ fn motion(_: Widget, e: *c.GdkEventMotion, f: *Frame) callconv(.c) c_int {
 fn finish(f: *Frame, rx: f64, ry: f64) void {
     const a = advance(f, rx, ry);
     if (f.endpoint) |e| {
-        if (!f.drag.?.resizing) gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 1);
-    } else if (!f.independent and !f.drag.?.resizing and f.session.clip == null and f.session.preview != null)
+        if (f.drag.?.resize == null) gossamer_neighbors_drag(e, a.x, a.y, a.w, a.h, 1);
+    } else if (!f.independent and f.drag.?.resize == null and f.session.clip == null and f.session.preview != null)
         f.session.notify(.clip);
     f.drag = null;
 }
@@ -467,6 +515,9 @@ fn release(_: Widget, e: *c.GdkEventButton, f: *Frame) callconv(.c) c_int {
     finish(f, e.x_root, e.y_root);
     return 1;
 }
+extern fn gdk_event_get_event_type(event: *const anyopaque) c.GdkEventType;
+extern fn gdk_event_get_window(event: *const anyopaque) ?*c.GdkWindow;
+extern fn gtk_get_event_widget(event: *const anyopaque) ?*c.GtkWidget;
 extern fn gdk_event_get_state(event: *const anyopaque, state: *c.GdkModifierType) c_int;
 extern fn gdk_event_get_keyval(event: *const anyopaque, keyval: *c_uint) c_int;
 fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
@@ -486,8 +537,13 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     }
     if (keyval != c.GDK_KEY_Escape or f.drag == null) return 0;
     const d = f.drag.?;
-    if (d.resizing) c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h) else _ = f.translate(d.rect, d.rect.x, d.rect.y);
     f.drag = null;
+    if (d.resize) |direction| {
+        c.gtk_window_resize(@ptrCast(f.window()), d.size.w, d.size.h);
+        if (direction.x < 0 or direction.y < 0) place(f.window(), d.rect.x, d.rect.y);
+        return 1;
+    }
+    _ = f.translate(d.rect, d.rect.x, d.rect.y);
     if (f.endpoint) |ep| gossamer_neighbors_detach(ep) else {
         f.session.preview = null;
         f.session.draw();
@@ -644,6 +700,7 @@ fn install(f: *Frame) void {
     }
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.seam);
     c.gtk_widget_show(f.icon);
+    connect(w, "event", &resizeBorder, f);
     f.handle.webview.frame = f;
     f.last = bounds(w);
 }
@@ -669,7 +726,7 @@ fn reconcile(f: *Frame) void {
             s.notify(.reset);
             return;
         }
-        if (peer.drag != null and !peer.drag.?.resizing) return;
+        if (peer.drag != null and peer.drag.?.resize == null) return;
         const edge = if (j.leader == f) j.edge else j.edge.opposite();
         const b = bounds(peer.window());
         const sign: c_int = if (j.leader == f) 1 else -1;
@@ -714,7 +771,7 @@ fn configured(_: Widget, _: *c.GdkEventConfigure, f: *Frame) callconv(.c) c_int 
 }
 fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
-    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; border-width: 0; }", -1, null);
+    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; }", -1, null);
     const display_screen = c.gtk_widget_get_screen(w);
     c.gtk_style_context_add_provider_for_screen(display_screen, @ptrCast(style), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     s.style_provider = style;
