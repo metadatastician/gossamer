@@ -168,6 +168,18 @@ void gossamer_destroy(GossamerHandle handle);
 /// After this returns, the handle is automatically cleaned up.
 void gossamer_run(GossamerHandle handle);
 
+/// Borrow the native GTK toplevel while the caller owns an open handle.
+void* gossamer_frame_gtk_widget(GossamerHandle handle);
+
+/// Borrow two GTK views for guest-driven frame effects. Calls stay on the
+/// GTK thread. The caller retires each slot (0 or 1) before view destruction
+/// and calls finish once both views and their callbacks have been destroyed.
+void* gossamer_frame_gtk_start(GossamerHandle first, GossamerHandle second,
+    void (*on_intent)(void* context, int intent), void* context);
+uint8_t gossamer_frame_gtk_apply(void* session, int intent, uint8_t accepted);
+void gossamer_frame_gtk_retire(void* session, uint32_t index);
+void gossamer_frame_gtk_finish(void* session);
+
 // ===========================================================================
 // Content Loading
 // ===========================================================================

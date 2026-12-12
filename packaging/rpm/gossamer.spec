@@ -27,6 +27,7 @@ BuildRequires:  webkit2gtk4-devel >= 2.40
 BuildRequires:  gtk3-devel >= 3.22
 BuildRequires:  just
 BuildRequires:  pkg-config
+BuildRequires:  patchelf
 # wasmtime C API >= v44.0.1 — install its C-API bundle under /usr/local
 # before building. The launcher links its static archive, so the resulting
 # package has no undeclared libwasmtime.so runtime dependency.
@@ -62,41 +63,32 @@ building applications that embed the Gossamer webview shell framework.
 %setup -q
 
 %build
-if [ -n "%{?repo_root}" ] && [ -f "%{repo_root}/src/interface/ffi/zig-out/lib/libgossamer.so" ] && [ -f "%{repo_root}/src/interface/ffi/zig-out/lib/libgossamer.a" ] && [ -f "%{repo_root}/cli/launcher/zig-out/bin/gossamer-launcher" ] && [ -f "%{repo_root}/cli/launcher/zig-out/share/gossamer/cli.wasm" ]; then
-    mkdir -p src/interface/ffi/zig-out/lib cli/launcher/zig-out/bin cli/launcher/zig-out/share/gossamer
-    cp -Lf "%{repo_root}/src/interface/ffi/zig-out/lib/libgossamer.so" src/interface/ffi/zig-out/lib/libgossamer.so
-    cp -Lf "%{repo_root}/src/interface/ffi/zig-out/lib/libgossamer.a" src/interface/ffi/zig-out/lib/libgossamer.a
-    cp -Lf "%{repo_root}/cli/launcher/zig-out/bin/gossamer-launcher" cli/launcher/zig-out/bin/gossamer-launcher
-    cp -Lf "%{repo_root}/cli/launcher/zig-out/share/gossamer/cli.wasm" cli/launcher/zig-out/share/gossamer/cli.wasm
+if [ -n "%{?repo_root}" ] && [ -f "%{repo_root}/cli/launcher/zig-out/bin/gossamer-frame-session" ] && [ -f "%{repo_root}/cli/launcher/zig-out/share/gossamer/frame-session.wasm" ]; then
+    mkdir -p src/interface/ffi/zig-out/lib cli/launcher/zig-out/bin cli/launcher/zig-out/share/gossamer cli/zig-out/bin
+    cp -a "%{repo_root}/src/interface/ffi/zig-out/lib/"libgossamer.* src/interface/ffi/zig-out/lib/
+    cp "%{repo_root}/cli/launcher/zig-out/bin/"gossamer-* cli/launcher/zig-out/bin/
+    cp "%{repo_root}/cli/launcher/zig-out/share/gossamer/"*.wasm cli/launcher/zig-out/share/gossamer/
+    cp "%{repo_root}/cli/zig-out/bin/gossamer" cli/zig-out/bin/
 else
-    # Build the Zig FFI shared library in release mode.
-    just build-ffi-release
-
-    # Build the wasmtime-host launcher + cli.wasm in release mode.
+    just build-cli-release
     just build-launcher-release
+    just build-frame-session-release
 fi
 
 %install
-# Clear any stale install root.
-rm -rf %{buildroot}
+install -d %{buildroot}%{_libdir}
+cp -a src/interface/ffi/zig-out/lib/libgossamer.so* %{buildroot}%{_libdir}/
+install -Dm644 src/interface/ffi/zig-out/lib/libgossamer.a %{buildroot}%{_libdir}/libgossamer.a
 
-# Install the shared library.
-install -Dm755 src/interface/ffi/zig-out/lib/libgossamer.so \
-    %{buildroot}%{_libdir}/libgossamer.so
-
-# Install the static library (for static linking).
-install -Dm644 src/interface/ffi/zig-out/lib/libgossamer.a \
-    %{buildroot}%{_libdir}/libgossamer.a
-
-# Install the launcher binary as `gossamer` (preserving the existing
-# UX). The launcher discovers cli.wasm via the install-prefix-relative
-# path <exe_dir>/../share/gossamer/cli.wasm at runtime.
-install -Dm755 cli/launcher/zig-out/bin/gossamer-launcher \
-    %{buildroot}%{_bindir}/gossamer
-
-# Install the precompiled cli.wasm into the share/gossamer prefix.
-install -Dm644 cli/launcher/zig-out/share/gossamer/cli.wasm \
-    %{buildroot}%{_datadir}/gossamer/cli.wasm
+install -Dm755 packaging/debian/gossamer.sh %{buildroot}%{_bindir}/gossamer
+install -Dm755 cli/zig-out/bin/gossamer %{buildroot}%{_bindir}/gossamer-desktop
+for launcher in gossamer-launcher gossamer-frame-session; do
+    install -Dm755 "cli/launcher/zig-out/bin/$launcher" "%{buildroot}%{_bindir}/$launcher"
+done
+for executable in gossamer-launcher gossamer-desktop gossamer-frame-session; do
+    patchelf --remove-rpath "%{buildroot}%{_bindir}/$executable"
+done
+install -Dm644 -t %{buildroot}%{_datadir}/gossamer cli/launcher/zig-out/share/gossamer/*.wasm
 
 # Install the public C header.
 install -Dm644 generated/abi/gossamer.h \
@@ -105,9 +97,13 @@ install -Dm644 generated/abi/gossamer.h \
 %files
 %license LICENSE
 %doc README.md
-%{_libdir}/libgossamer.so
+%{_libdir}/libgossamer.so*
 %{_bindir}/gossamer
+%{_bindir}/gossamer-desktop
+%{_bindir}/gossamer-launcher
+%{_bindir}/gossamer-frame-session
 %{_datadir}/gossamer/cli.wasm
+%{_datadir}/gossamer/frame-session.wasm
 
 %files devel
 %{_libdir}/libgossamer.a

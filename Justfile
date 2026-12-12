@@ -32,9 +32,9 @@ build-ffi:
 build-ffi-release:
     cd src/interface/ffi && zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
-# Type-check all Gossamer core modules (linear mode)
+# Type-check all Gossamer core modules using per-binding ownership
 check:
-    {{ephapax}} check src/core/*.eph --mode linear -v
+    {{ephapax}} check src/core/*.eph -v
 
 # Ephapax linearity gate (gossamer#82): type-check every src/core/*.eph AND
 # prove that leaking a linear resource handle is a compile error (drops each
@@ -44,13 +44,13 @@ check:
 eph-check:
     EPHAPAX="{{ephapax}}" ./scripts/check-eph-linearity.sh
 
-# Type-check in affine mode (more permissive)
+# Compatibility recipe for the historically affine check set
 check-affine:
-    {{ephapax}} check src/core/Shell.eph src/core/Bridge.eph src/core/Capabilities.eph --mode affine -v
+    {{ephapax}} check src/core/Shell.eph src/core/Bridge.eph src/core/Capabilities.eph -v
 
 # Type-check an example
 check-example name:
-    {{ephapax}} check examples/{{name}}/main.eph --mode linear -v
+    {{ephapax}} check examples/{{name}}/main.eph -v
 
 # Type-check the formal ABI proof packages (idris2 0.8.0). This is a
 # REQUIRED gate, not optional: the ABI modules silently bit-rot otherwise.
@@ -88,6 +88,10 @@ build-launcher: build-ffi
 # Release-mode launcher + cli.wasm (used by packaging recipes).
 build-launcher-release: build-ffi-release
     cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+
+# Restricted Ephapax host and guest for packaged frame pairs.
+build-frame-session-release: build-ffi-release
+    cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe -Dframe-session=true
 
 # Build everything (FFI + CLI + check)
 build: build-ffi build-cli check
@@ -302,7 +306,7 @@ test-conformance:
     set -e
     echo "=== Valid tests (should pass) ==="
     for f in conformance/valid/*.eph; do
-        if {{ephapax}} check "$f" --mode linear 2>/dev/null; then
+        if {{ephapax}} check "$f" 2>/dev/null; then
             echo "  ✓ $f"
         else
             echo "  ✗ $f (UNEXPECTED FAILURE)"
@@ -311,7 +315,7 @@ test-conformance:
     done
     echo "=== Invalid tests (should fail) ==="
     for f in conformance/invalid/*.eph; do
-        if {{ephapax}} check "$f" --mode linear 2>/dev/null; then
+        if {{ephapax}} check "$f" 2>/dev/null; then
             echo "  ✗ $f (UNEXPECTED PASS)"
             exit 1
         else
@@ -528,11 +532,11 @@ tour:
 # ═══════════════════════════════════════════════════════════════
 
 # Build .deb package for Debian/Ubuntu
-package-deb: build-cli-release build-launcher-release
+package-deb: build-cli-release build-launcher-release build-frame-session-release
     bash scripts/package-deb.sh
 
 # Build .rpm package for Fedora/RHEL
-package-rpm: build-ffi-release build-launcher-release
+package-rpm: build-cli-release build-launcher-release build-frame-session-release
     bash scripts/package-rpm.sh
 
 # Build Flatpak bundle

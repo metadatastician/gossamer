@@ -38,6 +38,7 @@ workflows:
         - 'goto-bus-stop/setup-zig@v2.2.1'
     '.github/workflows/eph-linearity.yml':
         - 'actions/checkout@v7.0.1'
+        - 'goto-bus-stop/setup-zig@v2.2.1'
     '.github/workflows/governance.yml': []
     '.github/workflows/hypatia-scan.yml':
         - 'actions/checkout@v7.0.1'

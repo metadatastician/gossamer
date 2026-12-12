@@ -31,6 +31,9 @@
 const std = @import("std");
 const bridges = @import("bridges.zig");
 
+const frame_session = @import("build_options").frame_session;
+const frame_host = if (frame_session) @import("frame_session_gtk.zig") else struct {};
+
 pub const c = @cImport({
     @cInclude("wasm.h");
     @cInclude("wasmtime.h");
@@ -49,6 +52,7 @@ pub const HostEnv = struct {
     /// dropped so the guest sees only its own arguments.
     argv: []const []const u8,
     dispatch_failed: bool = false,
+    frames: if (frame_session) frame_host.Host else void = if (frame_session) .{} else {},
     /// Set after instantiation so the print_string / argv_arg_get
     /// callbacks can resolve guest pointer arguments into host slices.
     memory: ?*c.wasmtime_memory_t = null,
@@ -156,7 +160,7 @@ fn hostPrintString(
     _: [*c]c.wasmtime_val_t,
     _: usize,
 ) callconv(.c) ?*c.wasm_trap_t {
-    const env: *HostEnv = @alignCast(@ptrCast(env_raw orelse return null));
+    const env: *HostEnv = @ptrCast(@alignCast(env_raw orelse return null));
     if (nargs < 2) return null;
     const ptr: i32 = args[0].of.i32;
     const len: i32 = args[1].of.i32;
@@ -173,7 +177,7 @@ fn hostArgvCount(
     results: [*c]c.wasmtime_val_t,
     nresults: usize,
 ) callconv(.c) ?*c.wasm_trap_t {
-    const env: *HostEnv = @alignCast(@ptrCast(env_raw orelse return null));
+    const env: *HostEnv = @ptrCast(@alignCast(env_raw orelse return null));
     if (nresults < 1) return null;
     results[0].kind = c.WASMTIME_I32;
     results[0].of.i32 = @intCast(env.argv.len);
@@ -188,7 +192,7 @@ fn hostArgvArgLen(
     results: [*c]c.wasmtime_val_t,
     nresults: usize,
 ) callconv(.c) ?*c.wasm_trap_t {
-    const env: *HostEnv = @alignCast(@ptrCast(env_raw orelse return null));
+    const env: *HostEnv = @ptrCast(@alignCast(env_raw orelse return null));
     if (nargs < 1 or nresults < 1) return null;
     const idx: i32 = args[0].of.i32;
     results[0].kind = c.WASMTIME_I32;
@@ -208,7 +212,7 @@ fn hostArgvArgGet(
     results: [*c]c.wasmtime_val_t,
     nresults: usize,
 ) callconv(.c) ?*c.wasm_trap_t {
-    const env: *HostEnv = @alignCast(@ptrCast(env_raw orelse return null));
+    const env: *HostEnv = @ptrCast(@alignCast(env_raw orelse return null));
     if (nargs < 3 or nresults < 1) return null;
     const idx: i32 = args[0].of.i32;
     const buf_ptr: i32 = args[1].of.i32;
@@ -319,6 +323,10 @@ pub fn main() !u8 {
     const explicit_wasm: ?[]const u8 = if (all_args.len >= 2 and std.mem.endsWith(u8, all_args[1], ".wasm")) all_args[1] else null;
     const wasm_path: []const u8 = blk: {
         if (explicit_wasm) |p| break :blk p;
+        if (frame_session) {
+            std.debug.print("gossamer-frame-session: specify frame-session.wasm\n", .{});
+            return 1;
+        }
         if (findCliWasm(allocator)) |p| {
             owned_wasm_path = p;
             break :blk p;
@@ -365,6 +373,14 @@ pub fn main() !u8 {
     defer c.wasm_engine_delete(engine);
 
     var host_env = HostEnv{ .argv = guest_argv.items };
+    if (frame_session and guest_argv.items.len != 0) {
+        if (guest_argv.items.len != 1 or !std.mem.eql(u8, guest_argv.items[0], "--project")) return 2;
+        host_env.frames.project = @import("desktop_cli").PairProject.read(allocator) catch |err| {
+            std.debug.print("gossamer-frame-session: cannot load current project: {s}\n", .{@errorName(err)});
+            return 1;
+        };
+    }
+    defer if (frame_session) host_env.frames.cleanUp();
 
     const store = c.wasmtime_store_new(engine, &host_env, null) orelse {
         std.debug.print("gossamer-launcher: wasmtime_store_new failed\n", .{});
@@ -387,22 +403,29 @@ pub fn main() !u8 {
 
     const i32_kind: c.wasm_valkind_t = c.WASM_I32;
 
-    const imports = [_]ImportSpec{
+    const print_imports = [_]ImportSpec{
         .{ .name = "print_i32", .params = &.{i32_kind}, .results = &.{}, .callback = &hostPrintI32 },
         .{ .name = "print_string", .params = &.{ i32_kind, i32_kind }, .results = &.{}, .callback = &hostPrintString },
+    };
+    const argv_imports = [_]ImportSpec{
         .{ .name = "argv_count", .params = &.{}, .results = &.{i32_kind}, .callback = &hostArgvCount },
         .{ .name = "argv_arg_len", .params = &.{i32_kind}, .results = &.{i32_kind}, .callback = &hostArgvArgLen },
         .{ .name = "argv_arg_get", .params = &.{ i32_kind, i32_kind, i32_kind }, .results = &.{i32_kind}, .callback = &hostArgvArgGet },
     };
 
-    if (reportError("defineImports", defineImports(linker, &host_env, &imports)) != 0) return 1;
+    if (reportError("defineImports (print)", defineImports(linker, &host_env, &print_imports)) != 0) return 1;
+    if (frame_session) {
+        if (reportError("defineImports (frame session)", defineImports(linker, &host_env, &frame_host.imports)) != 0) return 1;
+    } else {
+        if (reportError("defineImports (argv)", defineImports(linker, &host_env, &argv_imports)) != 0) return 1;
 
-    // Phase 14a.5b — libgossamer bridges. Eager-grant baseline caps
-    // (FileSystem / Network / Shell) before registering bridges so the
-    // guest can pass cap tokens through fs / shell / conf calls via
-    // env::cap_token(kind).
-    bridges.grantCaps(&host_env);
-    if (reportError("defineImports (bridges)", defineImports(linker, &host_env, &bridges.Imports)) != 0) return 1;
+        // Phase 14a.5b — libgossamer bridges. Eager-grant baseline caps
+        // (FileSystem / Network / Shell) before registering bridges so the
+        // guest can pass cap tokens through fs / shell / conf calls via
+        // env::cap_token(kind).
+        bridges.grantCaps(&host_env);
+        if (reportError("defineImports (bridges)", defineImports(linker, &host_env, &bridges.Imports)) != 0) return 1;
+    }
 
     // Compile + instantiate the module.
     var module: ?*c.wasmtime_module_t = null;
@@ -455,5 +478,9 @@ pub fn main() !u8 {
     if (reportTrap("main", trap) != 0) return 1;
     for (results) |*result| c.wasmtime_val_unroot(result);
 
+    if (frame_session and !host_env.frames.complete()) {
+        std.debug.print("gossamer-frame-session: guest returned without completing both frame leases\n", .{});
+        return 1;
+    }
     return if (host_env.dispatch_failed) 2 else 0;
 }

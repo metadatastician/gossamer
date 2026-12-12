@@ -248,6 +248,26 @@ export
 prim__gossamer_eval : Bits64 -> String -> PrimIO Bits32
 
 export
+%foreign "C:gossamer_frame_gtk_apply, libgossamer"
+prim__gossamer_frame_gtk_apply : Bits64 -> Bits32 -> Bits8 -> PrimIO Bits8
+
+export
+%foreign "C:gossamer_frame_gtk_finish, libgossamer"
+prim__gossamer_frame_gtk_finish : Bits64 -> PrimIO ()
+
+export
+%foreign "C:gossamer_frame_gtk_retire, libgossamer"
+prim__gossamer_frame_gtk_retire : Bits64 -> Bits32 -> PrimIO ()
+
+export
+%foreign "C:gossamer_frame_gtk_start, libgossamer"
+prim__gossamer_frame_gtk_start : Bits64 -> Bits64 -> Bits64 -> Bits64 -> PrimIO Bits64
+
+export
+%foreign "C:gossamer_frame_gtk_widget, libgossamer"
+prim__gossamer_frame_gtk_widget : Bits64 -> PrimIO Bits64
+
+export
 %foreign "C:gossamer_free, libgossamer"
 prim__gossamer_free : Bits64 -> PrimIO ()
 

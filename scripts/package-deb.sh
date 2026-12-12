@@ -18,9 +18,12 @@ install -m 0755 packaging/debian/gossamer.sh "$stage/usr/bin/gossamer"
 install -m 0755 cli/launcher/zig-out/bin/gossamer-launcher \
   "$stage/usr/bin/gossamer-launcher"
 install -m 0755 cli/zig-out/bin/gossamer "$stage/usr/bin/gossamer-desktop"
-# Both executables must resolve their library from the installation.
+install -m 0755 cli/launcher/zig-out/bin/gossamer-frame-session "$stage/usr/bin/gossamer-frame-session"
+install -m 0644 cli/launcher/zig-out/share/gossamer/frame-session.wasm "$stage/usr/share/gossamer/frame-session.wasm"
+# Launchers resolve libgossamer from the installation.
 patchelf --remove-rpath "$stage/usr/bin/gossamer-launcher"
 patchelf --remove-rpath "$stage/usr/bin/gossamer-desktop"
+patchelf --remove-rpath "$stage/usr/bin/gossamer-frame-session"
 # Keep the runtime SONAME and the development linker name owned by dpkg.
 cp -a src/interface/ffi/zig-out/lib/libgossamer.so* "$stage/usr/lib/"
 install -m 0644 src/interface/ffi/zig-out/lib/libgossamer.a \

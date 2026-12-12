@@ -183,7 +183,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install packaging tools
-        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth openbox wmctrl xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
+        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth x11-utils openbox wmctrl xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
@@ -223,6 +223,13 @@ jobs:
 
       - name: Test Transmute, IPC and relaunch through both installed Hello commands
         run: xvfb-run -a dbus-run-session -- bash scripts/tests/debian-run.sh
+
+      - name: Exercise the installed Ephapax pair command
+        working-directory: tests/fixtures/frame-project
+        timeout-minutes: 2
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1100x24" env GDK_BACKEND=x11 \
+            bash ../../../cli/launcher/tests/frame-check.sh package /usr/bin/gossamer
 
       - name: Check the installed Wasm dispatcher and Window Controls example
         run: |
