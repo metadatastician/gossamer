@@ -473,6 +473,91 @@ fn cmdBuild(allocator: std.mem.Allocator, config: Config) !void {
     out("  \x1b[32m✓\x1b[0m Ready for bundling ({s})\n\n", .{config.identifier});
 }
 
+const DesktopWindow = struct { handle: u64, channel: u64 };
+
+fn createDesktopView(config: Config, title: [*:0]const u8) !u64 {
+    const handle = gossamer_create_ex(
+        title,
+        config.width,
+        config.height,
+        config.min_width orelse 0,
+        config.min_height orelse 0,
+        config.max_width orelse 0,
+        config.max_height orelse 0,
+        @intFromBool(config.resizable),
+        @intFromBool(config.decorations),
+        @intFromBool(config.fullscreen),
+        @intFromBool(config.visible),
+    ) orelse return error.WebviewCreateFailed;
+    return @intFromPtr(handle);
+}
+
+fn bindDesktopChannel(channel: u64, handle: u64, config: Config) void {
+    gossamer_channel_register_defaults(channel, @ptrFromInt(@as(usize, @intCast(handle))));
+    if (config.allow_shell) {
+        const shell_token = gossamer_cap_grant(2);
+        if (shell_token != 0) _ = gossamer_channel_authorize_opsm(channel, shell_token);
+    }
+    _ = gossamer_registry_add(handle);
+}
+
+fn loadDesktopView(allocator: std.mem.Allocator, config: Config, handle: u64, html: [*:0]const u8) !void {
+    if (config.csp) |csp| {
+        const csp_z = try allocator.dupeZ(u8, csp);
+        defer allocator.free(csp_z);
+        _ = gossamer_set_csp(handle, csp_z);
+    }
+    if (gossamer_load_html(handle, html) != 0) return error.WebviewLoadFailed;
+}
+
+fn openDesktopWindow(allocator: std.mem.Allocator, config: Config, title: [*:0]const u8, html: [*:0]const u8) !DesktopWindow {
+    const handle = try createDesktopView(config, title);
+    errdefer gossamer_destroy(handle);
+    const channel = gossamer_channel_open(handle);
+    errdefer if (channel != 0) gossamer_channel_close(channel);
+    if (channel != 0) bindDesktopChannel(channel, handle, config);
+    try loadDesktopView(allocator, config, handle, html);
+    return .{ .handle = handle, .channel = channel };
+}
+
+/// Project input for the restricted Ephapax host. Each view and its IPC
+/// channel are acquired separately by the guest.
+pub const PairProject = struct {
+    allocator: std.mem.Allocator,
+    config_data: []const u8,
+    config: Config,
+    html: [:0]const u8,
+
+    pub fn read(allocator: std.mem.Allocator) !PairProject {
+        const data = try readProjectConfig(allocator);
+        errdefer allocator.free(data);
+        const config = parseConfig(data);
+        if (!modeSupportsWindow(config.mode) or !config.visible or !config.decorations or config.fullscreen)
+            return error.FramePairRequiresVisibleDecoratedWindows;
+        const path = try std.fs.path.join(allocator, &.{ config.frontend_dist, "index.html" });
+        defer allocator.free(path);
+        const html = try fs.cwd().readFileAllocOptions(allocator, path, 1024 * 1024, null, .of(u8), 0);
+        if (config.mode == .panel_host) announcePanelHostMode();
+        return .{ .allocator = allocator, .config_data = data, .config = config, .html = html };
+    }
+
+    pub fn deinit(project: PairProject) void {
+        project.allocator.free(project.html);
+        project.allocator.free(project.config_data);
+    }
+
+    pub fn createView(project: PairProject, slot: i32) !u64 {
+        const title = try std.fmt.allocPrintSentinel(project.allocator, "{s}{s}", .{ project.config.title, if (slot == 1) "" else " · B" }, 0);
+        defer project.allocator.free(title);
+        return createDesktopView(project.config, title);
+    }
+
+    pub fn configureView(project: PairProject, handle: u64, channel: u64) !void {
+        bindDesktopChannel(channel, handle, project.config);
+        try loadDesktopView(project.allocator, project.config, handle, project.html);
+    }
+};
+
 fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
     out("\n  \x1b[36mGossamer\x1b[0m run\n", .{});
 
@@ -501,49 +586,12 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
         announcePanelHostMode();
     }
 
-    const handle_ptr = gossamer_create_ex(
-        title_z,
-        config.width,
-        config.height,
-        config.min_width orelse 0,
-        config.min_height orelse 0,
-        config.max_width orelse 0,
-        config.max_height orelse 0,
-        if (config.resizable) 1 else 0,
-        if (config.decorations) 1 else 0,
-        if (config.fullscreen) 1 else 0,
-        if (config.visible) 1 else 0,
-    );
-    if (handle_ptr == null) return error.WebviewCreateFailed;
-    const handle = @intFromPtr(handle_ptr.?);
-    errdefer gossamer_destroy(handle);
-
-    const channel = gossamer_channel_open(handle);
-    defer if (channel != 0) gossamer_channel_close(channel);
-    if (channel != 0) {
-        gossamer_channel_register_defaults(channel, handle_ptr.?);
-        if (config.allow_shell) {
-            const shell_token = gossamer_cap_grant(2);
-            if (shell_token != 0) {
-                _ = gossamer_channel_authorize_opsm(channel, shell_token);
-            }
-        }
-        _ = gossamer_registry_add(handle);
-    }
-
-    // Apply Content-Security-Policy if configured
-    if (config.csp) |csp| {
-        const csp_z = try allocator.dupeZ(u8, csp);
-        defer allocator.free(csp_z);
-        _ = gossamer_set_csp(handle, csp_z);
-    }
-
     const html_z = try allocator.dupeZ(u8, html);
     defer allocator.free(html_z);
-    if (gossamer_load_html(handle, html_z) != 0) return error.WebviewLoadFailed;
-
+    const first = try openDesktopWindow(allocator, config, title_z, html_z);
+    defer if (first.channel != 0) gossamer_channel_close(first.channel);
     out("  \x1b[32m✓\x1b[0m Loaded {s}\n\n", .{index_path});
-    gossamer_run(handle);
+    gossamer_run(first.handle);
 }
 
 fn cmdInfo(config: Config) void {
@@ -781,6 +829,7 @@ pub fn main() !void {
     }
 
     if (std.mem.eql(u8, command, "run")) {
+        if (args.len != 2) return error.UnexpectedRunArguments;
         return runProject(allocator);
     }
 

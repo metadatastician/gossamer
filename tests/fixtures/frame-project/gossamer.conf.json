@@ -1,0 +1,5 @@
+{
+  "productName": "Gossamer Packaged Pair",
+  "build": { "frontendDist": "." },
+  "app": { "windows": [{ "title": "Gossamer Packaged Pair", "width": 460, "height": 310 }] }
+}

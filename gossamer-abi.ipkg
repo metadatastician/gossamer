@@ -34,6 +34,7 @@ modules = Gossamer.ABI.Types
         , Gossamer.ABI.ForeignGen
         , Gossamer.ABI.HandleLinearity
         , Gossamer.ABI.WindowStateMachine
+        , Gossamer.ABI.FrameSession
         , Gossamer.ABI.TransmuteStateMachine
         , Gossamer.ABI.LayoutStability
         , Gossamer.ABI.IPCIntegrity

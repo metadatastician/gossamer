@@ -803,6 +803,51 @@ pub export fn gossamer_run(handle_ptr: u64) void {
     cleanup(handle);
 }
 
+/// Borrow the GTK toplevel while the caller owns an open webview handle.
+pub export fn gossamer_frame_gtk_widget(handle_ptr: u64) ?*anyopaque {
+    const handle = ptrFromU64(handle_ptr) orelse return null;
+    if (requireOpen(handle) != null) return null;
+    if (@hasDecl(platform, "frame_pair")) return @ptrCast(handle.webview.window);
+    return null;
+}
+
+pub const FrameIntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
+
+/// Install GTK effects and emit intents to the caller. Both views are borrowed.
+/// The caller must retire each slot before destroying its associated view.
+pub export fn gossamer_frame_gtk_start(first: u64, second: u64, callback: ?FrameIntentFn, context: ?*anyopaque) ?*anyopaque {
+    if (@hasDecl(platform, "frame_pair")) {
+        const a = ptrFromU64(first) orelse return null;
+        const b = ptrFromU64(second) orelse return null;
+        if (a == b or a.running or b.running or requireOpen(a) != null or requireOpen(b) != null) return null;
+        if (a.webview.frame != null or b.webview.frame != null) return null;
+        return @ptrCast(platform.frame_pair.start(a, b, callback orelse return null, context) orelse return null);
+    }
+    return null;
+}
+
+pub export fn gossamer_frame_gtk_apply(session: ?*anyopaque, intent: c_int, accepted: u8) u8 {
+    if (@hasDecl(platform, "frame_pair")) {
+        const native: *platform.frame_pair.Session = @ptrCast(@alignCast(session orelse return 0));
+        return @intFromBool(native.apply(intent, accepted != 0));
+    }
+    return 0;
+}
+
+pub export fn gossamer_frame_gtk_retire(session: ?*anyopaque, index: u32) void {
+    if (@hasDecl(platform, "frame_pair")) {
+        const native: *platform.frame_pair.Session = @ptrCast(@alignCast(session orelse return));
+        native.retire(index);
+    }
+}
+
+pub export fn gossamer_frame_gtk_finish(session: ?*anyopaque) void {
+    if (@hasDecl(platform, "frame_pair")) {
+        const native: *platform.frame_pair.Session = @ptrCast(@alignCast(session orelse return));
+        native.dispose();
+    }
+}
+
 /// Show the webview window.
 ///
 /// Matches: Gossamer.ABI.Foreign.prim__show
@@ -958,6 +1003,10 @@ pub export fn gossamer_request_close(handle_ptr: u64) Result {
         return err;
     }
 
+    if (@hasDecl(platform, "requestFrameClose") and platform.requestFrameClose(&handle.webview)) {
+        return .ok;
+    }
+
     handle.closed = true;
     platform.requestClose(&handle.webview) catch {
         handle.closed = false;
@@ -1051,6 +1100,8 @@ pub export fn gossamer_guard_set(handle_ptr: u64, mode: c_int) Result {
     if (old_mode == new_mode) {
         return .ok;
     }
+
+    if (@hasDecl(platform, "separateFrame") and new_mode != .free) platform.separateFrame(&handle.webview);
 
     // Transitioning away from read_only — remove the overlay
     if (old_mode == .read_only and new_mode != .read_only) {

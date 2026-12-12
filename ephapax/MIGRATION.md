@@ -39,5 +39,7 @@ Proposed, not yet wired:
   exists, `ephapax-aot` with JIT on, until Zig policy deletion.
 
 ## Next subsystems
-Windows/lifecycle, IPC/config/CSP, Groove/plug-ins/updater/bundler/CLI,
-then bindings/Android long tail. See BOUNDARY.md.
+The [frame lifecycle migration plan](FRAME-LIFECYCLE.md) covers the
+GTK frame and CLI entry-point slice. IPC/config/CSP,
+Groove/plug-ins/updater/bundler/CLI, and bindings/Android follow. See
+[the boundary register](BOUNDARY.md).

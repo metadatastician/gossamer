@@ -1,7 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# The bundled Wasm guest does not implement the desktop event loop.
-if [ "$1" = run ] && [ -z "${GOSSAMER_WASM+x}" ]; then
-    exec /usr/bin/gossamer-desktop "$@"
+set -eu
+bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1-}" = run ] && [ "${2-}" = --pair ]; then
+    if [ "$#" -ne 2 ]; then
+        printf '%s\n' 'Usage: gossamer run --pair' >&2
+        exit 2
+    fi
+    exec "$bin_dir/gossamer-frame-session" "$bin_dir/../share/gossamer/frame-session.wasm" --project
 fi
-exec /usr/bin/gossamer-launcher "$@"
+if [ "${1-}" = run ] && [ -z "${GOSSAMER_WASM+x}" ]; then
+    exec "$bin_dir/gossamer-desktop" "$@"
+fi
+exec "$bin_dir/gossamer-launcher" "$@"

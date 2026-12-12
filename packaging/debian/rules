@@ -14,6 +14,7 @@
 override_dh_auto_build:
 	just build-cli-release
 	just build-launcher-release
+	just build-frame-session-release
 
 # Override the install step to place files into the package staging tree.
 # dh_auto_install would look for a Makefile install target; we do it manually.
@@ -29,6 +30,11 @@ override_dh_auto_install:
 		debian/gossamer/usr/bin/gossamer-launcher
 	patchelf --remove-rpath debian/gossamer/usr/bin/gossamer-launcher
 	patchelf --remove-rpath debian/gossamer/usr/bin/gossamer-desktop
+	install -Dm755 cli/launcher/zig-out/bin/gossamer-frame-session \
+		debian/gossamer/usr/bin/gossamer-frame-session
+	patchelf --remove-rpath debian/gossamer/usr/bin/gossamer-frame-session
+	install -Dm644 cli/launcher/zig-out/share/gossamer/frame-session.wasm \
+		debian/gossamer/usr/share/gossamer/frame-session.wasm
 
 	# Precompiled cli.wasm — discovered by the launcher at
 	# <exe_dir>/../share/gossamer/cli.wasm at runtime.

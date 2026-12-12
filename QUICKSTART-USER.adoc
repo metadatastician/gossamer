@@ -145,6 +145,29 @@ Choose *Read-Only* to freeze input to the page. To use the controls again,
 click *Exit read-only* on the left of the GTK title bar or press Ctrl+Shift+U
 with the window focused. *Get Mode* then reports `free`.
 
+=== Clip two desktop windows (GTK on X11 or WSLg)
+
+Run the paired Window Controls example from the checkout:
+
+[source,bash]
+----
+(cd /usr/share/gossamer/examples/window-controls && GDK_BACKEND=x11 gossamer run --pair)
+----
+
+The Linux package opens the current project in two GTK/X11 frames with the bundled Ephapax session. Drag the *title text* of one
+window towards the other window's left, right, top or bottom edge. When the
+matching jigsaw marks appear, release the pointer to clip. Drag either title
+to move both frames. Click the jigsaw at the seam and choose *Unclip* to
+leave the windows where they are, or *Merge* to share one frame. In the shared
+frame, click the seam and choose *Split* to recover the two live views.
+
+Each title bar has a *Locks* menu. *Lock X position* and *Lock Y position*
+pin the selected window on the chosen axes. *Lock width* and *Lock height*
+control resizing independently. Drag the lower-right resize grip to try them.
+*Keep aspect ratio* captures the current proportions. With either dimension
+fixed it fixes both. Release geometry locks before merging. A guard change
+separates the windows so each frame retains its own recovery controls.
+
 === Install the Ephapax/Wasm CLI
 
 [source,bash]
