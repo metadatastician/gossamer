@@ -26,9 +26,11 @@ default:
 build-ffi:
     cd src/interface/ffi && zig build
 
+# Distribution builds target the architecture baseline so packages can run
+# on CPUs with fewer instruction sets than the build runner.
 # Build the Zig FFI in release mode
 build-ffi-release:
-    cd src/interface/ffi && zig build -Doptimize=ReleaseSafe
+    cd src/interface/ffi && zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
 # Type-check all Gossamer core modules (linear mode)
 check:
@@ -74,7 +76,7 @@ build-cli: build-ffi
 
 # Build the Gossamer CLI in release mode
 build-cli-release: build-ffi-release
-    cd cli && zig build -Doptimize=ReleaseSafe
+    cd cli && zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
 # Build the gossamer-launcher (wasmtime host) + cli.wasm. Replaces the
 # legacy Zig CLI once Phase 14b body-port (#42) lands. The launcher build
@@ -85,7 +87,7 @@ build-launcher: build-ffi
 
 # Release-mode launcher + cli.wasm (used by packaging recipes).
 build-launcher-release: build-ffi-release
-    cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe
+    cd cli/launcher && EPHAPAX="{{ephapax}}" zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
 # Build everything (FFI + CLI + check)
 build: build-ffi build-cli check
