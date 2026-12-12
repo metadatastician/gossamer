@@ -563,8 +563,8 @@ fn bSayString(env_raw: ?*anyopaque, _: ?*c.wasmtime_caller_t, args: [*c]const c.
 /// returns when the window closes, or traps if project setup fails.
 fn bCliRunProject(env_raw: ?*anyopaque, _: ?*c.wasmtime_caller_t, _: [*c]const c.wasmtime_val_t, _: usize, _: [*c]c.wasmtime_val_t, _: usize) callconv(.c) ?*c.wasm_trap_t {
     const env: *launcher.HostEnv = @ptrCast(@alignCast(env_raw.?));
-    if (env.argv.len == 0 or !std.mem.eql(u8, env.argv[0], "run")) {
-        const message = "cli_run_project requires the run subcommand";
+    if (env.argv.len != 1 or !std.mem.eql(u8, env.argv[0], "run")) {
+        const message = "cli_run_project requires plain run. Use gossamer run --pair for paired frames.";
         return c.wasmtime_trap_new(message.ptr, message.len);
     }
     @import("desktop_cli").runProject(std.heap.page_allocator) catch |e| {
