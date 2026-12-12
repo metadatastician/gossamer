@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # On a bare, private Xvfb display, add --adjust-moves after the CLI path
-# to check clipped resize alignment (using gjs/AT-SPI) and adjusted positions.
+# to check clipped resize alignment (using AT-SPI) and adjusted positions.
 # Run under a private session bus and X11 display, e.g. dbus-run-session -- xvfb-run -a …
 set -euo pipefail
 export GDK_BACKEND=x11 LC_ALL=C
@@ -48,6 +48,12 @@ touching_vertically() {
     read -r ax ay aw ah <<< "$(rect "$1")"
     read -r bx by bw bh <<< "$(rect "$2")"
     (( ay + ah == by || by + bh == ay ))
+}
+seam_centers_aligned() {
+    local a_center b_center
+    a_center=$("$work/control" "$first" center-x2 'Window seam') || return 1
+    b_center=$("$work/control" "$second" center-x2 'Window seam') || return 1
+    (( a_center-b_center <= 2 && b_center-a_center <= 2 ))
 }
 drag() {
     local x y w h
@@ -127,7 +133,9 @@ for edge in right bottom left top; do
         xdotool mouseup 1
         resizing=0
         expect touching_vertically "$a" "$b"
-        gjs "$here/stacked-seam.js" "$first" "$second"
+        cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+        expect seam_centers_aligned
+        echo 'PASS stacked seam controls align after resize'
     fi
     key "$a" u
     before=$(rect "$b")
