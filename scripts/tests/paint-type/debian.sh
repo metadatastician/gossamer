@@ -20,7 +20,7 @@ if dpkg-query -W gossamer >/dev/null 2>&1; then exit 1; fi
 
 apt-get -qq update
 apt-get install -y --no-install-recommends openbox wmctrl xdotool xvfb xauth \
-    dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
+    dbus-x11 at-spi2-core
 useradd -m painter
 document=/home/painter/pilot.ptype
 

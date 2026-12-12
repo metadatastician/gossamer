@@ -22,7 +22,7 @@ xdotool windowactivate --sync "$window"
 lib=$(readlink -f /usr/lib/libgossamer.so.0)
 dpkg-query -S "$lib"
 grep -Fq " $lib" "/proc/$app/maps"
-ui() { gjs /pilot/ui.js "$app" "$@"; }
+ui() { /inputs/paint-controls "$app" "$@"; }
 file_action() {
     ui wait "$1"
     # The WebKit prompt may block the accessibility action until it is answered.

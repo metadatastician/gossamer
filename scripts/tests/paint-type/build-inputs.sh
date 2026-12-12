@@ -35,4 +35,5 @@ install -m755 src/host/target/release/paint-type "$inputs/paint-type"
 decoder=(src/host/target/release/deps/libptype_format-*.rlib)
 rustc --edition=2021 --extern "ptype_format=${decoder[0]}" \
     "$driver/document.rs" -o "$inputs/check-document"
-(cd "$inputs" && sha256sum paint-type check-document "$old" > SHA256SUMS && cat SHA256SUMS)
+cc -std=c11 -Wall -Wextra -Werror "$driver/ui.c" -o "$inputs/paint-controls" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+(cd "$inputs" && sha256sum paint-type paint-controls check-document "$old" > SHA256SUMS && cat SHA256SUMS)

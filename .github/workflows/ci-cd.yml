@@ -183,7 +183,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install packaging tools
-        run: sudo apt-get install -y dpkg-dev rpm build-essential just xz-utils patchelf xvfb xauth x11-utils openbox wmctrl xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
+        run: sudo apt-get install -y dpkg-dev rpm build-essential libatspi2.0-dev just xz-utils patchelf xvfb xauth x11-utils openbox wmctrl xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 gjs
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
