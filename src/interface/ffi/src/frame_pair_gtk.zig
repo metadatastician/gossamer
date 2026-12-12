@@ -194,6 +194,7 @@ pub const Session = struct {
                 continue;
             }
             c.gtk_widget_show(f.seam);
+            showReleaseCue(f, s.clip == null, joint.leader == f, e);
             positionSeam(f, e, s.pane != null);
             c.gtk_widget_set_tooltip_text(f.seam, if (s.pane != null) "Split the two windows" else if (s.clip != null) "Clipped seam: Unclip or Merge" else "Release the title to clip these edges");
             c.gtk_widget_set_visible(f.unclip, @intFromBool(s.clip != null and s.pane == null));
@@ -270,6 +271,7 @@ pub const Frame = struct {
     overlay: Widget = undefined,
     seam: Widget = undefined,
     icon: Widget = undefined,
+    cue_label: Widget = undefined,
     grip: Widget = undefined,
     locks_button: Widget = undefined,
     checks: [5]Widget = undefined,
@@ -563,11 +565,28 @@ fn mergeViews(s: *Session) bool {
     s.draw();
     return true;
 }
-fn jigsaw(_: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
+// Both edges light up only during the snap preview. Keep the instruction
+// on the frame being dragged, with its glyph nearest the matching edge.
+fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
+    const style = c.gtk_widget_get_style_context(f.seam);
+    if (preview) c.gtk_style_context_add_class(style, "gossamer-clip-ready") else c.gtk_style_context_remove_class(style, "gossamer-clip-ready");
+    const icon_size: c_int = if (preview) 32 else 20;
+    c.gtk_widget_set_size_request(f.icon, icon_size, icon_size);
+    c.gtk_widget_set_visible(f.cue_label, @intFromBool(preview and dragging));
+    if (preview and dragging) {
+        const box = c.gtk_widget_get_parent(f.icon);
+        c.gtk_box_reorder_child(@ptrCast(box), f.icon, if (edge == .right) 1 else 0);
+    }
+}
+fn jigsaw(icon: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
     const j = f.session.clip orelse f.session.preview;
     const tab = if (f.independent) f.remote_tab else if (j) |joint| joint.leader == f else return 0;
     const edge = if (f.independent) f.remote_edge orelse return 0 else if (tab) j.?.edge else j.?.edge.opposite();
-    c.cairo_translate(cr, 10, 10);
+    const width: f64 = @floatFromInt(c.gtk_widget_get_allocated_width(icon));
+    const height: f64 = @floatFromInt(c.gtk_widget_get_allocated_height(icon));
+    c.cairo_translate(cr, width / 2, height / 2);
+    const scale = @min(width, height) / 20;
+    c.cairo_scale(cr, scale, scale);
     c.cairo_rotate(cr, switch (edge) {
         .right => 0,
         .left => std.math.pi,
@@ -631,7 +650,13 @@ fn install(f: *Frame) void {
     f.icon = c.gtk_drawing_area_new().?;
     c.gtk_widget_set_size_request(f.icon, 20, 20);
     connect(f.icon, "draw", &jigsaw, f);
-    c.gtk_button_set_image(@ptrCast(f.seam), f.icon);
+    const badge = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    f.cue_label = c.gtk_label_new("Release to clip").?;
+    c.gtk_widget_set_no_show_all(f.cue_label, 1);
+    c.gtk_container_add(@ptrCast(badge), f.icon);
+    c.gtk_container_add(@ptrCast(badge), f.cue_label);
+    c.gtk_container_add(@ptrCast(f.seam), badge);
+    c.gtk_widget_show(badge);
     c.atk_object_set_name(c.gtk_widget_get_accessible(f.seam), "Window seam");
     c.gtk_widget_set_no_show_all(f.seam, 1);
     const actions = menu(f.seam);
@@ -714,7 +739,16 @@ fn configured(_: Widget, _: *c.GdkEventConfigure, f: *Frame) callconv(.c) c_int 
 }
 fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
-    _ = c.gtk_css_provider_load_from_data(style, "window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; border-width: 0; }", -1, null);
+    const css =
+        \\window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; border-width: 0; }
+        \\button.gossamer-clip-ready:disabled {
+        \\  background-image: none; background-color: #ffe17a; color: #18252a;
+        \\  border: 2px solid #18252a; border-radius: 8px; padding: 4px 8px;
+        \\  opacity: 1; box-shadow: none; text-shadow: none; font-weight: bold;
+        \\}
+        \\button.gossamer-clip-ready:disabled label { color: #18252a; opacity: 1; }
+    ;
+    _ = c.gtk_css_provider_load_from_data(style, css, -1, null);
     const display_screen = c.gtk_widget_get_screen(w);
     c.gtk_style_context_add_provider_for_screen(display_screen, @ptrCast(style), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     s.style_provider = style;
@@ -775,6 +809,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
         c.gtk_widget_hide(f.seam);
         return;
     };
+    showReleaseCue(f, phase == 1, f.remote_tab, e);
     c.gtk_widget_show(f.seam);
     c.gtk_widget_set_margin_start(f.seam, 0);
     c.gtk_widget_set_margin_top(f.seam, 0);
