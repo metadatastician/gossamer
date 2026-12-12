@@ -6,19 +6,28 @@
 <script>
   const identity = Math.random().toString(36).slice(2);
   let count = 0;
+  let survivorConfirmed = false;
+  async function probe(survivor = false) {
+    const response = await gossamer.window_guard_get({});
+    if (!response.ok) return;
+    if (survivor) survivorConfirmed = true;
+    const prefix = survivorConfirmed ? "Gossamer Packaged Pair survivor" : "Gossamer Packaged Pair";
+    document.querySelector("#reply").textContent = "IPC reply " + ++count;
+    await gossamer.window_set_title({title: prefix + " | IPC " + identity + " " + count});
+  }
   async function roundTrip() {
     try {
-      const response = await gossamer.window_guard_get({});
-      if (response.ok) {
-        document.querySelector("#reply").textContent = "IPC reply " + ++count;
-        await gossamer.window_set_title({title: "Gossamer Packaged Pair | IPC " + identity + " " + count});
-      }
+      await probe();
     } finally {
       setTimeout(roundTrip, 150);
     }
   }
   window.addEventListener("load", roundTrip, {once: true});
   document.addEventListener("keydown", event => {
+    if (event.key === "F7") {
+      event.preventDefault();
+      void probe(true);
+    }
     if (event.key === "F8") void gossamer.window_close({});
   });
 </script>

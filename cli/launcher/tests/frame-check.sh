@@ -163,16 +163,22 @@ layout() {
     clip
     key "$first" m
     expect hidden "$second"
-    "$work/close" "$first"
-    expect mapped "$second"
     read -r ident_b count_b < <(read_ipc "$second")
-    expect advances "$second" "$ident_b" "$count_b"
+    "$work/close" "$first"
+    expect hidden "$first"
+    expect mapped "$second"
     if [[ $mode == package ]]; then
+        # Ask the restored document for a fresh native reply. A remapped
+        # WebKit view may throttle its background heartbeat on bare Xvfb.
         read -r x y w h < <(rect "$second")
-        xdotool windowfocus "$second" mousemove "$((x+100))" "$((y+115))" click 1 key F8
+        xdotool windowfocus --sync "$second" mousemove "$((x+100))" "$((y+115))" click 1 key F7
+        expect named " survivor" | grep -Fxq "$second"
+        expect advances "$second" "$ident_b" "$count_b"
+        xdotool key F8
         expect hidden "$second"
-        echo 'PASS project IPC can request close'
+        echo 'PASS restored project answered survivor IPC and requested close'
     else
+        expect advances "$second" "$ident_b" "$count_b"
         "$work/close" "$second"
     fi
     finish 0
