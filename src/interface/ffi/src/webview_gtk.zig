@@ -169,6 +169,82 @@ pub fn create(
     };
 }
 
+pub const resize_border_width = 5;
+
+// GTK's client decoration owns the eight hit targets and their sizing
+// cursors. Paint the grip marks in that border without adding input widgets.
+fn installResizeHandles(window: *c.GtkWidget) void {
+    const style = c.gtk_widget_get_style_context(window);
+    c.gtk_style_context_add_class(style, "gossamer-resize-handles");
+    const provider = c.gtk_css_provider_new();
+    const css = std.fmt.comptimePrint(
+        "window.gossamer-resize-handles decoration {{ border: {d}px solid alpha(@theme_fg_color, 0.28); }}",
+        .{resize_border_width},
+    );
+    _ = c.gtk_css_provider_load_from_data(provider, css, -1, null);
+    c.gtk_style_context_add_provider(style, @ptrCast(provider), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    c.g_object_unref(provider);
+
+    _ = c.g_signal_connect_data(window, "draw", @ptrCast(&drawResizeHandles), null, null, c.G_CONNECT_AFTER);
+}
+
+fn drawResizeHandles(window: *c.GtkWidget, cr: *c.cairo_t, _: ?*anyopaque) callconv(.c) c_int {
+    const gtk_window: *c.GtkWindow = @ptrCast(window);
+    const surface = c.gtk_widget_get_window(window);
+    const state = c.gdk_window_get_state(surface);
+    if (c.gtk_window_get_resizable(gtk_window) == 0 or c.gtk_window_get_decorated(gtk_window) == 0 or
+        state & (c.GDK_WINDOW_STATE_MAXIMIZED | c.GDK_WINDOW_STATE_FULLSCREEN | c.GDK_WINDOW_STATE_TILED) != 0 or
+        c.gtk_cairo_should_draw_window(cr, surface) == 0) return 0;
+
+    const header = c.gtk_window_get_titlebar(gtk_window) orelse return 0;
+    const content = c.gtk_bin_get_child(@ptrCast(window)) orelse return 0;
+    var top: c_int = 0;
+    var left: c_int = 0;
+    var content_x: c_int = 0;
+    var content_y: c_int = 0;
+    if (c.gtk_widget_translate_coordinates(header, window, 0, 0, &left, &top) == 0 or
+        c.gtk_widget_translate_coordinates(content, window, 0, 0, &content_x, &content_y) == 0) return 0;
+
+    const right = content_x + c.gtk_widget_get_allocated_width(content);
+    const bottom = content_y + c.gtk_widget_get_allocated_height(content);
+    if (right - left < 54 or bottom - top < 54) return 0;
+
+    const half_border = @as(f64, resize_border_width) / 2;
+    const x0 = @as(f64, @floatFromInt(left)) - half_border;
+    const x1 = @as(f64, @floatFromInt(right)) + half_border;
+    const y0 = @as(f64, @floatFromInt(top)) - half_border;
+    const y1 = @as(f64, @floatFromInt(bottom)) + half_border;
+    const mid_x = (x0 + x1) / 2;
+    const mid_y = (y0 + y1) / 2;
+
+    const style = c.gtk_widget_get_style_context(window);
+    var ink: c.GdkRGBA = undefined;
+    c.gtk_style_context_get_color(style, c.gtk_style_context_get_state(style), &ink);
+    c.cairo_save(cr);
+    c.cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, 0.85);
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
+    for ([_]f64{ y0, y1 }) |y| {
+        c.cairo_move_to(cr, mid_x - 9, y);
+        c.cairo_line_to(cr, mid_x + 9, y);
+        c.cairo_move_to(cr, x0 + 7, y);
+        c.cairo_line_to(cr, x0 + 16, y);
+        c.cairo_move_to(cr, x1 - 16, y);
+        c.cairo_line_to(cr, x1 - 7, y);
+    }
+    for ([_]f64{ x0, x1 }) |x| {
+        c.cairo_move_to(cr, x, mid_y - 9);
+        c.cairo_line_to(cr, x, mid_y + 9);
+        c.cairo_move_to(cr, x, y0 + 7);
+        c.cairo_line_to(cr, x, y0 + 16);
+        c.cairo_move_to(cr, x, y1 - 16);
+        c.cairo_line_to(cr, x, y1 - 7);
+    }
+    c.cairo_stroke(cr);
+    c.cairo_restore(cr);
+    return 0;
+}
+
 /// Load HTML content into the webview.
 pub fn loadHTML(state: *WebviewState, html: [*:0]const u8) PlatformError!void {
     c.webkit_web_view_load_html(
