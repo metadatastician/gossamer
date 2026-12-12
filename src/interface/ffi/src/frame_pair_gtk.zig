@@ -215,12 +215,14 @@ pub const Session = struct {
             if (!f.alive()) continue;
             const joint = s.clip orelse s.preview orelse {
                 c.gtk_widget_hide(f.seam);
+                c.gtk_widget_queue_draw(f.window());
                 continue;
             };
             const e = if (joint.leader == f) joint.edge else joint.edge.opposite();
             // In the shared frame one button sits directly beside the divider.
             if (s.pane != null and (e == .left or e == .top)) {
                 c.gtk_widget_hide(f.seam);
+                c.gtk_widget_queue_draw(f.window());
                 continue;
             }
             c.gtk_widget_show(f.seam);
@@ -235,7 +237,7 @@ pub const Session = struct {
             c.gtk_widget_set_visible(f.split, @intFromBool(s.pane != null));
             c.gtk_widget_set_sensitive(f.seam, @intFromBool(s.clip != null));
             c.gtk_widget_show(f.seam);
-            c.gtk_widget_queue_draw(f.icon);
+            c.gtk_widget_queue_draw(f.window());
         }
     }
     fn link(s: *Session, f: *Frame, a: Rect) void {
@@ -683,7 +685,7 @@ fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
     if (preview) c.gtk_style_context_add_class(style, "gossamer-clip-ready") else c.gtk_style_context_remove_class(style, "gossamer-clip-ready");
     // A clipped top seam remains clickable above the title's drag line.
     if (edge == .top and !preview) c.gtk_style_context_add_class(style, "top-clipped") else c.gtk_style_context_remove_class(style, "top-clipped");
-    const icon_size: c_int = if (preview) 32 else 20;
+    const icon_size: c_int = if (preview) 32 else if (edge == .top) 16 else 20;
     const stacked = !edge.horizontal() and preview;
     if (stacked) c.gtk_style_context_add_class(style, "stacked") else c.gtk_style_context_remove_class(style, "stacked");
     c.gtk_widget_set_size_request(f.icon, icon_size, if (stacked) 16 else icon_size);
@@ -694,6 +696,24 @@ fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
     if (preview and dragging) {
         c.gtk_box_reorder_child(@ptrCast(box), f.icon, if (edge == .right or edge == .bottom) 1 else 0);
     }
+}
+// The title and content stop at the inner edge of GTK's resize border.
+fn drawSeamBorder(w: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
+    if (c.gtk_widget_get_mapped(f.seam) == 0 or
+        c.gtk_style_context_has_class(c.gtk_widget_get_style_context(f.seam), "stacked") == 0 or
+        c.gtk_cairo_should_draw_window(cr, c.gtk_widget_get_window(w)) == 0) return 0;
+    var x: c_int = 0;
+    var y: c_int = 0;
+    if (c.gtk_widget_translate_coordinates(f.icon, w, 0, 0, &x, &y) == 0) return 0;
+    const top = c.gtk_widget_get_parent(f.seam) == c.gtk_window_get_titlebar(@ptrCast(w));
+    const center = x + @divTrunc(c.gtk_widget_get_allocated_width(f.icon), 2);
+    const border_y = if (top) 0 else y + c.gtk_widget_get_allocated_height(f.icon);
+    const end = if (top) y else c.gtk_widget_get_allocated_height(w);
+    const radius: c_int = if (top) 12 else 4;
+    c.cairo_set_source_rgb(cr, 0.05, 0.40, 0.33);
+    c.cairo_rectangle(cr, @floatFromInt(center - radius), @floatFromInt(border_y), @floatFromInt(2 * radius), @floatFromInt(end - border_y));
+    c.cairo_fill(cr);
+    return 0;
 }
 fn jigsaw(icon: Widget, cr: *c.cairo_t, f: *Frame) callconv(.c) c_int {
     const j = f.session.clip orelse f.session.preview;
@@ -804,6 +824,7 @@ fn install(f: *Frame) void {
     connect(f.overlay, "get-child-position", &allocateStacked, f);
     connect(c.gtk_window_get_titlebar(@ptrCast(w)).?, "get-child-position", &allocateStacked, f);
     c.gtk_widget_show(f.icon);
+    _ = c.g_signal_connect_data(w, "draw", @ptrCast(&drawSeamBorder), f, null, c.G_CONNECT_AFTER);
     connect(w, "event", &resizeBorder, f);
     f.handle.webview.frame = f;
     f.last = bounds(w);
@@ -949,6 +970,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     c.gtk_widget_set_visible(f.grip, @intFromBool(phase != 3));
     const e = f.remote_edge orelse {
         c.gtk_widget_hide(f.seam);
+        c.gtk_widget_queue_draw(f.window());
         return;
     };
     showReleaseCue(f, phase == 1, f.remote_tab, e);
@@ -972,7 +994,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     c.gtk_widget_set_visible(f.split, @intFromBool(phase == 3));
     c.gtk_widget_set_sensitive(f.seam, @intFromBool(phase >= 2));
     c.gtk_widget_set_tooltip_text(f.seam, if (phase == 1) null else if (phase == 2) "Clipped seam: Unclip or Merge" else "Split the two windows");
-    c.gtk_widget_queue_draw(f.icon);
+    c.gtk_widget_queue_draw(f.window());
 }
 
 fn unusedIntent(_: ?*anyopaque, _: c_int) callconv(.c) void {
