@@ -495,6 +495,10 @@ static gboolean broadcast_geometry(gpointer data) {
             b.y = a.y - b.h;
         send_msg(s, s->partner, MOVE, b, s->edge, 0);
     }
+    // A resize can change the midpoint of the shared edge even when the
+    // companion stays put and has no new geometry to advertise.
+    if (s->phase == CLIPPED && changed)
+        paint_at(s, a);
     s->last = a;
     advertise(s);
     return G_SOURCE_REMOVE;
