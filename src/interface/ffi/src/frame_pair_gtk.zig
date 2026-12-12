@@ -616,6 +616,8 @@ fn showReleaseCue(f: *Frame, preview: bool, dragging: bool, edge: Edge) void {
     c.gtk_overlay_set_overlay_pass_through(@ptrCast(parent), f.seam, @intFromBool(preview));
     const style = c.gtk_widget_get_style_context(f.seam);
     if (preview) c.gtk_style_context_add_class(style, "gossamer-clip-ready") else c.gtk_style_context_remove_class(style, "gossamer-clip-ready");
+    // A clipped top seam remains clickable above the title's drag line.
+    if (edge == .top and !preview) c.gtk_style_context_add_class(style, "top-clipped") else c.gtk_style_context_remove_class(style, "top-clipped");
     const icon_size: c_int = if (preview) 32 else 20;
     const stacked = !edge.horizontal() and preview;
     if (stacked) c.gtk_style_context_add_class(style, "stacked") else c.gtk_style_context_remove_class(style, "stacked");
@@ -809,6 +811,7 @@ fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
     const css =
         \\window.gossamer-frame-pair, window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; padding: 0; border-width: 0; }
+        \\button.top-clipped { min-height: 0; padding: 0 10px; border-width: 0 1px 1px; }
         \\button.gossamer-clip-ready:disabled {
         \\  background-image: none; background-color: #ffe17a; color: #18252a;
         \\  border: 2px solid #18252a; border-radius: 8px; padding: 4px 8px;
