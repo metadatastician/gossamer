@@ -32,6 +32,8 @@ pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 // A plain run owns one frame and discovers other CLI processes on the
 // session bus. The explicit paired launcher keeps its Ephapax intent path.
 const Endpoint = opaque {};
+extern fn gossamer_frame_control_key(window: Widget, keyval: c_uint) c_int;
+extern fn gossamer_frame_controls_install(window: Widget, menu_box: Widget, overlay: Widget, boundary_check: Widget) void;
 extern fn gossamer_neighbors_new(w: Widget, overlay: Widget, context: *Frame, paint: *const fn (*Frame, c_int, c_int, c_int, c_int, c_int) callconv(.c) void, flags: *const fn (*Frame) callconv(.c) c_uint) ?*Endpoint;
 extern fn gossamer_neighbors_free(e: *Endpoint) void;
 extern fn gossamer_neighbors_begin_geometry(e: *Endpoint) void;
@@ -608,6 +610,7 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     var modifiers: c.GdkModifierType = 0;
     _ = gdk_event_get_state(e, &modifiers);
     if (modifiers & (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK) == (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK)) {
+        if (gossamer_frame_control_key(f.window(), keyval) != 0) return 1;
         const intent: Intent = switch (keyval) {
             c.GDK_KEY_u => .unclip,
             c.GDK_KEY_m => .merge,
@@ -916,6 +919,7 @@ fn install(f: *Frame) void {
     handleDrag(f.grip, f);
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.grip);
     c.gtk_widget_show_all(f.overlay);
+    gossamer_frame_controls_install(w, options, f.overlay, f.boundary_check);
     f.seam = c.gtk_menu_button_new().?;
     f.icon = c.gtk_drawing_area_new().?;
     c.gtk_widget_set_size_request(f.icon, 20, 20);

@@ -19,6 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 cc -Wall -Wextra -Werror "$here/frame-close-x11.c" -lX11 -o "$work/close"
+if [[ $mode == package ]]; then
+    cc "$here/../../../scripts/tests/visible-control.c" -o "$work/visible" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+fi
 trace="$work/stderr"
 pattern='^Gossamer Ephapax Frame '
 if [[ $mode == package ]]; then pattern='^Gossamer Packaged Pair'; fi
@@ -54,6 +57,10 @@ named() {
 mapped() { windows | grep -qx "$1"; }
 hidden() { ! mapped "$1"; }
 both() { [[ $(windows | wc -l) == 2 ]]; }
+capture_pair() {
+    mapfile -t ids < <(windows)
+    [[ ${#ids[@]} == 2 ]]
+}
 
 read_ipc() {
     local title
@@ -110,8 +117,8 @@ clip() {
 layout() {
     local a b first second edge x y w h ident_a ident_b count_a count_b old pose_a pose_b
     if [[ $mode == package ]]; then start run --pair; else start "$guest"; fi
-    expect both
-    mapfile -t ids < <(windows)
+    local -a ids
+    expect capture_pair
     # Slot one is the frame at the left of the initial placement.
     a=${ids[0]}; b=${ids[1]}
     if (( $(rect "$a" | cut -d' ' -f1) > $(rect "$b" | cut -d' ' -f1) )); then
@@ -149,6 +156,9 @@ layout() {
         read -r ident_b count_b < <(read_ipc "$b")
         key "$first" m
         expect hidden "$second"
+        if [[ $mode == package && ( $edge == right || $edge == bottom ) ]]; then
+            bash "$here/../../../scripts/tests/merged-controls.sh" "$work/visible" "$child" "$first" "$edge"
+        fi
         expect advances "$a" "$ident_a" "$count_a"
         expect advances "$b" "$ident_b" "$count_b"
         read -r ident_a count_a < <(read_ipc "$a")

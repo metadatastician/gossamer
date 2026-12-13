@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+[Desktop Entry]
+Name=Gossamer Text Lint
+Comment=Check the text on the clipboard
+Exec=gossamer lint --clipboard --window
+Type=Application
+Terminal=false
+Categories=Utility;TextTools;

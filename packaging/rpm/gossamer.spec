@@ -36,6 +36,7 @@ BuildRequires:  patchelf
 
 Requires:       webkit2gtk4 >= 2.40
 Requires:       gtk3 >= 3.22
+Suggests:       vale
 
 %description
 Gossamer is a webview shell framework that uses linear types to guarantee
@@ -76,6 +77,7 @@ else
 fi
 
 %install
+sh scripts/install-text-lint.sh "%{buildroot}"
 install -d %{buildroot}%{_libdir}
 cp -a src/interface/ffi/zig-out/lib/libgossamer.so* %{buildroot}%{_libdir}/
 install -Dm644 src/interface/ffi/zig-out/lib/libgossamer.a %{buildroot}%{_libdir}/libgossamer.a
@@ -95,6 +97,9 @@ install -Dm644 generated/abi/gossamer.h \
     %{buildroot}%{_includedir}/gossamer/gossamer.h
 
 %files
+%{_bindir}/gossamer-lint
+%{_datadir}/gossamer/lint/
+%{_datadir}/applications/gossamer-lint.desktop
 %license LICENSE
 %doc README.md
 %{_libdir}/libgossamer.so*

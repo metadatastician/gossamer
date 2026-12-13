@@ -19,6 +19,7 @@ override_dh_auto_build:
 # Override the install step to place files into the package staging tree.
 # dh_auto_install would look for a Makefile install target; we do it manually.
 override_dh_auto_install:
+	sh scripts/install-text-lint.sh debian/gossamer
 	# Shared library — goes to /usr/lib/
 	install -d debian/gossamer/usr/lib
 	cp -a src/interface/ffi/zig-out/lib/libgossamer.so* debian/gossamer/usr/lib/
