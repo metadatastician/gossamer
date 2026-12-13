@@ -6,6 +6,9 @@ const gtk = @import("webview_gtk.zig");
 const c = gtk.c;
 const Handle = @import("main.zig").GossamerHandle;
 const Widget = *c.GtkWidget;
+const Pins = @import("shutter_gtk.zig").Pins;
+extern fn gossamer_pins_pair(*Pins, *Pins) void;
+extern fn gossamer_pins_unpair(*Pins) void;
 const Point = struct { x: c_int, y: c_int };
 const Size = struct { w: c_int, h: c_int };
 const Rect = struct { x: c_int, y: c_int, w: c_int, h: c_int };
@@ -209,6 +212,7 @@ pub const Session = struct {
     pub fn retire(s: *Session, index: usize) void {
         if (index >= s.frames.len or s.frames[index].retired) return;
         s.pending = null;
+        gossamer_pins_unpair(s.frames[index].handle.webview.shutter.pins);
         s.detach();
         const f = &s.frames[index];
         f.stopTimer();
@@ -1071,6 +1075,7 @@ fn installSession(s: *Session, a: *Handle, b: *Handle) bool {
         c.gtk_style_context_add_class(c.gtk_widget_get_style_context(f.window()), "gossamer-frame-pair");
         install(f);
     }
+    gossamer_pins_pair(a.webview.shutter.pins, b.webview.shutter.pins);
     // The application requested a pair. Leave a short initial drag between them.
     const screen = gtk.getScreenSize(&a.webview);
     const width: c_int = @intCast(@max(240, @min(600, screen[0] / 2 -| 22)));

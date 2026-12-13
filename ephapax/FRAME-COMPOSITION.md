@@ -45,7 +45,10 @@ visible WebKit viewport in a corner. **Pin region** lets you drag a rectangle
 over that viewport. You can also position the selection with the arrow keys,
 resize it with Shift+arrows, and confirm with Enter or cancel with Escape.
 The rectangle is stored in viewport coordinates. Scrolling changes what is
-visible there. The source stays interactive through the pinned copies.
+visible there. In a paired session, **Pin view to other pane** and **Pin region
+to other pane** place the copy on the partner, whether the panes are separate,
+clipped, or merged. Select a region on the source. Manage the resulting pin
+from the destination. Clicks pass through to the content underneath.
 
 Use **Pins → Edit pins** to drag a pin or move it with the arrow keys. Scroll
 or press +/− to resize it. Delete removes the focused pin. **Remove last pin**
@@ -54,13 +57,15 @@ shares the source's capture loop, capped at eight requests per second with
 one request outstanding. Copies have no audio stream.
 
 Shuttering the source discards the shared image and cancels outstanding
-work. Reopening waits for a fresh snapshot. Retirement ends the subscription.
+work. Its copies on the partner disappear until a fresh snapshot arrives after
+reopening. Closing either pane removes the shared pins and cancels any region
+selection that was targeting its partner. Local pins on the survivor keep working.
 The GTK adapter checks the source identity by keeping each completion on its
 originating source and checks its generation before accepting pixels.
 
 ## Further live pin work
 
-Extend placement to a different destination pane. Coordinate pin editing
+Extend placement to independently launched processes. Coordinate pin editing
 with the merged frame's Edit layout command across process boundaries.
 
 Once the first source type works, accept approved PanLL or application feeds
