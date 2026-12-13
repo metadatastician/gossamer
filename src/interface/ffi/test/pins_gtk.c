@@ -9,6 +9,9 @@ extern void *gossamer_create(const char *, uint32_t, uint32_t, uint8_t, uint8_t,
 extern GtkWidget *gossamer_frame_gtk_widget(uint64_t);
 extern int gossamer_load_html(uint64_t, const char *);
 extern void gossamer_destroy(uint64_t);
+extern void *gossamer_frame_gtk_start(uint64_t, uint64_t, void (*)(void *, int), void *);
+extern void gossamer_frame_gtk_retire(void *, uint32_t);
+extern void gossamer_frame_gtk_finish(void *);
 
 static void pump(int ms) {
     gint64 until = g_get_monotonic_time() + ms * 1000;
@@ -65,6 +68,8 @@ static void expect_color(GtkWidget *area, double x, guint expected) {
     guint observed = 0;
     for (int i = 0; i < 100; i++) {
         pump(35);
+        if (!gtk_widget_get_mapped(area)) continue;
+        gtk_container_check_resize(GTK_CONTAINER(gtk_widget_get_toplevel(area)));
         observed = rgb(area, x, .55);
         if (observed == expected)
             return;
@@ -73,6 +78,89 @@ static void expect_color(GtkWidget *area, double x, guint expected) {
 }
 static void shortcut(GtkWidget *window, guint key) {
     g_assert(gtk_accel_groups_activate(G_OBJECT(window), key, GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+}
+static void ignore_intent(void *context, int intent) {
+    (void)context;
+    (void)intent;
+}
+static void cross_pane(void) {
+    uint64_t a = (uintptr_t)gossamer_create("Pin source", 550, 400, 1, 1, 0);
+    uint64_t b = (uintptr_t)gossamer_create("Pin destination", 390, 340, 1, 1, 0);
+    GtkWidget *src = gossamer_frame_gtk_widget(a), *dst = gossamer_frame_gtk_widget(b);
+    g_assert_cmpint(gossamer_load_html(a, "<style>body{background:#cc2233}i{position:fixed;"
+                                          "inset:0 0 0 50%;background:#2244cc}</style><i></i>"),
+                    ==, 0);
+    g_assert_cmpint(gossamer_load_html(b, "<body style='background:#775533'>"), ==, 0);
+    pump(120);
+    void *session = gossamer_frame_gtk_start(a, b, ignore_intent, NULL);
+    g_assert_nonnull(session);
+    pump(150);
+    action(src, "Pin view to other pane");
+    GtkWidget *whole = find(dst, "Pinned view");
+    g_assert_nonnull(whole);
+    g_assert_null(find(src, "Pinned view"));
+    expect_color(whole, .25, 0xcc2233);
+    expect_color(whole, .75, 0x2244cc);
+
+    action(src, "Pin region to other pane");
+    GtkWidget *selector = find(src, "Select pin region");
+    g_assert(gtk_widget_get_mapped(selector));
+    int w = gtk_widget_get_allocated_width(selector), h = gtk_widget_get_allocated_height(selector);
+    button_event(selector, GDK_BUTTON_PRESS, .60 * w, .25 * h);
+    button_event(selector, GDK_BUTTON_RELEASE, .85 * w, .75 * h);
+    GtkWidget *region = find(dst, "Pinned region");
+    g_assert_nonnull(region);
+    expect_color(region, .25, 0x2244cc);
+
+    action(dst, "Pin view to other pane");
+    GtkWidget *reverse = find(src, "Pinned view");
+    g_assert_nonnull(reverse);
+    expect_color(reverse, .25, 0x775533);
+    action(dst, "Edit pins");
+    g_assert(
+        !gtk_overlay_get_overlay_pass_through(GTK_OVERLAY(gtk_widget_get_parent(region)), region));
+    g_assert(
+        gtk_overlay_get_overlay_pass_through(GTK_OVERLAY(gtk_widget_get_parent(reverse)), reverse));
+
+    shortcut(src, GDK_KEY_F11);
+    gtk_widget_show_all(dst);
+    g_assert(!gtk_widget_get_mapped(whole) && !gtk_widget_get_mapped(region));
+    g_assert(gtk_widget_get_mapped(g_object_get_data(G_OBJECT(dst), "gossamer-webview")));
+    WebKitWebView *view = g_object_get_data(G_OBJECT(src), "gossamer-webview");
+    webkit_web_view_evaluate_javascript(view,
+                                        "document.querySelector('i').style.background='#33bb55'",
+                                        -1, NULL, NULL, NULL, NULL, NULL);
+    pump(120);
+    shortcut(dst, GDK_KEY_F12);
+    shortcut(dst, GDK_KEY_F12);
+    g_assert(!gtk_widget_get_mapped(region) && !gtk_widget_get_mapped(whole));
+    shortcut(src, GDK_KEY_F11);
+    // A restored pin can only become visible after a fresh source snapshot.
+    for (int i = 0; i < 100 && !gtk_widget_get_mapped(region); i++)
+        pump(20);
+    g_assert(gtk_widget_get_mapped(region));
+    expect_color(region, .25, 0x33bb55);
+    expect_color(whole, .75, 0x33bb55);
+    action(dst, "Remove last pin");
+    g_assert_null(find(dst, "Pinned region"));
+    expect_color(whole, .75, 0x33bb55);
+
+    // The destination of an unfinished selection can close before it is committed.
+    action(dst, "Pin region to other pane");
+    g_assert(gtk_widget_get_mapped(find(dst, "Select pin region")));
+    gossamer_frame_gtk_retire(session, 0);
+    gossamer_destroy(a);
+    pump(250);
+    g_assert_null(find(dst, "Pinned view"));
+    g_assert(!gtk_widget_get_mapped(find(dst, "Select pin region")));
+    action(dst, "Pin view");
+    expect_color(find(dst, "Pinned view"), .25, 0x775533);
+    gossamer_frame_gtk_retire(session, 1);
+    gossamer_destroy(b);
+    gossamer_frame_gtk_finish(session);
+    pump(100);
+    puts("PASS cross-pane view and crop, reverse direction, destination editing, source shutter, "
+         "selective restore, close and surviving destination");
 }
 int main(void) {
     uint64_t id = (uintptr_t)gossamer_create("Gossamer live pins", 600, 420, 1, 1, 0);
@@ -165,5 +253,6 @@ int main(void) {
     gossamer_destroy(id);
     pump(250);
     puts("PASS pin removal preserves the source and retiring the source tears down its pins");
+    cross_pane();
     return 0;
 }

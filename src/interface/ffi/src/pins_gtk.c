@@ -5,10 +5,16 @@
 #include <webkit2/webkit2.h>
 #include <math.h>
 
-typedef struct {
+typedef struct Source Source;
+
+struct Source {
     GtkWidget *overlay, *selector, *menu, *edit, *remove;
     WebKitWebView *view;
-    GList *pins;
+    GtkWidget *peer_view, *peer_region;
+    Source *peer;
+    gboolean selecting_for_peer;
+    GList *pins;        // Pins displayed on this pane.
+    GList *subscribers; // Pins borrowing this pane's pixels.
     const char *rules;
     unsigned state, timer;
     guint64 generation;
@@ -18,10 +24,10 @@ typedef struct {
     GdkRectangle crop;
     double anchor_x, anchor_y;
     gboolean dragging_region, editing;
-} Source;
+};
 
 typedef struct {
-    Source *source;
+    Source *source, *destination;
     GtkWidget *area;
     GdkRectangle crop;
     gboolean whole, dragging;
@@ -39,8 +45,12 @@ enum { STREAMING = 1, RETIRED = 4 };
 
 static void step(Source *s, enum Event e) { s->state = s->rules[s->state * 6 + e] - '0'; }
 static void redraw(Source *s) {
-    for (GList *l = s->pins; l; l = l->next)
-        gtk_widget_queue_draw(((Pin *)l->data)->area);
+    for (GList *l = s->subscribers; l; l = l->next) {
+        Pin *p = l->data;
+        if (p->destination != s)
+            gtk_widget_set_visible(p->area, s->image != NULL && s->state == STREAMING);
+        gtk_widget_queue_draw(p->area);
+    }
 }
 static void invalidate(Source *s) {
     ++s->generation;
@@ -118,6 +128,11 @@ static void allocation_changed(GtkWidget *view, GtkAllocation *a, Source *s) {
     s->height = a->height;
     s->scale = scale;
     invalidate(s);
+    for (GList *l = s->subscribers; l; l = l->next) {
+        Pin *p = l->data;
+        if (p->destination != s && p->whole)
+            gtk_widget_queue_resize(p->destination->overlay);
+    }
 }
 static void load_changed(WebKitWebView *view, WebKitLoadEvent event, Source *s) {
     (void)view;
@@ -151,8 +166,8 @@ static gboolean position(GtkOverlay *overlay, GtkWidget *child, GdkRectangle *ou
     if (!p)
         return FALSE;
     // Use the selected aspect ratio even when a resize clips part of the crop.
-    const double aspect =
-        p->whole ? (double)v.width / MAX(1, v.height) : (double)p->crop.width / p->crop.height;
+    const double aspect = p->whole ? (double)MAX(1, p->source->width) / MAX(1, p->source->height)
+                                   : (double)p->crop.width / p->crop.height;
     int w = CLAMP((int)(v.width * p->width), 1, MAX(1, v.width));
     int h = MAX(1, (int)(w / aspect));
     if (h > v.height) {
@@ -180,24 +195,25 @@ static gboolean paint_pin(GtkWidget *area, cairo_t *cr, Pin *p) {
         cairo_paint(cr);
         cairo_restore(cr);
     }
-    cairo_set_source_rgb(cr, s->editing ? .1 : .35, s->editing ? .65 : .35, s->editing ? .9 : .35);
+    gboolean editing = p->destination->editing;
+    cairo_set_source_rgb(cr, editing ? .1 : .35, editing ? .65 : .35, editing ? .9 : .35);
     cairo_set_line_width(cr, gtk_widget_has_focus(area) ? 4 : 2);
     cairo_rectangle(cr, 1, 1, MAX(0, w - 2), MAX(0, h - 2));
     cairo_stroke(cr);
     return FALSE;
 }
 static void move_pin(Pin *p, double dx, double dy) {
-    GdkRectangle v = viewport(p->source);
+    GdkRectangle v = viewport(p->destination);
     p->x = CLAMP(p->x + dx / MAX(1, v.width - gtk_widget_get_allocated_width(p->area)), 0., 1.);
     p->y = CLAMP(p->y + dy / MAX(1, v.height - gtk_widget_get_allocated_height(p->area)), 0., 1.);
-    gtk_widget_queue_resize(p->source->overlay);
+    gtk_widget_queue_resize(p->destination->overlay);
 }
 static void zoom_pin(Pin *p, double factor) {
     p->width = CLAMP(p->width * factor, .08, 1.);
-    gtk_widget_queue_resize(p->source->overlay);
+    gtk_widget_queue_resize(p->destination->overlay);
 }
 static gboolean pin_press(GtkWidget *w, GdkEventButton *e, Pin *p) {
-    if (!p->source->editing || e->button != 1)
+    if (!p->destination->editing || e->button != 1)
         return FALSE;
     gtk_widget_grab_focus(w);
     p->dragging = TRUE;
@@ -221,7 +237,7 @@ static gboolean pin_release(GtkWidget *w, GdkEventButton *e, Pin *p) {
     return FALSE;
 }
 static gboolean pin_key(GtkWidget *w, GdkEventKey *e, Pin *p) {
-    if (!p->source->editing)
+    if (!p->destination->editing)
         return FALSE;
     switch (e->keyval) {
     case GDK_KEY_Left:
@@ -247,7 +263,7 @@ static gboolean pin_key(GtkWidget *w, GdkEventKey *e, Pin *p) {
         gtk_widget_destroy(w);
         break;
     case GDK_KEY_Escape:
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p->source->edit), FALSE);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p->destination->edit), FALSE);
         break;
     default:
         return FALSE;
@@ -256,13 +272,14 @@ static gboolean pin_key(GtkWidget *w, GdkEventKey *e, Pin *p) {
 }
 static gboolean pin_scroll(GtkWidget *w, GdkEventScroll *e, Pin *p) {
     (void)w;
-    if (!p->source->editing || (e->direction != GDK_SCROLL_UP && e->direction != GDK_SCROLL_DOWN))
+    if (!p->destination->editing ||
+        (e->direction != GDK_SCROLL_UP && e->direction != GDK_SCROLL_DOWN))
         return FALSE;
     zoom_pin(p, e->direction == GDK_SCROLL_UP ? 1.2 : 1. / 1.2);
     return TRUE;
 }
 static void pin_input(Pin *p) {
-    Source *s = p->source;
+    Source *s = p->destination;
     p->dragging = FALSE;
     gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(s->overlay), p->area, !s->editing);
     if (gtk_widget_get_realized(p->area) && gtk_widget_get_has_window(p->area))
@@ -276,25 +293,29 @@ static void pin_realized(GtkWidget *w, Pin *p) {
 static void remove_pin(GtkWidget *w, Pin *p) {
     (void)w;
     Source *s = p->source;
-    s->pins = g_list_remove(s->pins, p);
-    if (!s->pins) {
+    Source *d = p->destination;
+    d->pins = g_list_remove(d->pins, p);
+    if (!d->pins && d->menu)
+        gtk_widget_set_sensitive(d->remove, FALSE);
+    s->subscribers = g_list_remove(s->subscribers, p);
+    if (!s->subscribers) {
         step(s, LAST_REMOVED);
         sync_capture(s);
-        if (s->menu)
-            gtk_widget_set_sensitive(s->remove, FALSE);
     }
 }
-static void add_pin(Source *s, gboolean whole) {
-    if (s->state >= 2)
+static void add_pin(Source *s, Source *d, gboolean whole) {
+    if (!d || d->state == RETIRED || s->state >= 2)
         return;
     Pin *p = g_new0(Pin, 1);
     p->area = gtk_drawing_area_new();
     p->source = s;
+    p->destination = d;
+    gtk_widget_set_no_show_all(p->area, TRUE);
     p->whole = whole;
     p->crop = s->crop;
     p->width = .32;
     // Start successive copies in different corners, leaving each reachable.
-    const guint corner = g_list_length(s->pins) % 4;
+    const guint corner = g_list_length(d->pins) % 4;
     p->x = corner < 2 ? 1. : 0.;
     p->y = corner % 2 ? 0. : 1.;
     g_object_set_data_full(G_OBJECT(p->area), "gossamer-pin", p, g_free);
@@ -313,12 +334,13 @@ static void add_pin(Source *s, gboolean whole) {
     g_signal_connect(p->area, "scroll-event", G_CALLBACK(pin_scroll), p);
     g_signal_connect(p->area, "key-press-event", G_CALLBACK(pin_key), p);
     g_signal_connect(p->area, "destroy", G_CALLBACK(remove_pin), p);
-    gtk_overlay_add_overlay(GTK_OVERLAY(s->overlay), p->area);
+    gtk_overlay_add_overlay(GTK_OVERLAY(d->overlay), p->area);
     pin_input(p);
-    s->pins = g_list_append(s->pins, p);
+    d->pins = g_list_append(d->pins, p);
+    s->subscribers = g_list_prepend(s->subscribers, p);
     step(s, SUBSCRIBE);
-    gtk_widget_set_sensitive(s->remove, TRUE);
-    gtk_widget_show(p->area);
+    gtk_widget_set_sensitive(d->remove, TRUE);
+    gtk_widget_set_visible(p->area, s == d || s->image != NULL);
     sync_capture(s);
 }
 
@@ -376,7 +398,7 @@ static gboolean select_motion(GtkWidget *w, GdkEventMotion *e, Source *s) {
 static void commit_region(Source *s) {
     if (s->crop.width > 1 && s->crop.height > 1) {
         end_selection(s);
-        add_pin(s, FALSE);
+        add_pin(s, s->selecting_for_peer ? s->peer : s, FALSE);
     }
 }
 static gboolean select_release(GtkWidget *w, GdkEventButton *e, Source *s) {
@@ -428,13 +450,12 @@ static void popdown(Source *s) {
     gtk_popover_popdown(gtk_menu_button_get_popover(GTK_MENU_BUTTON(s->menu)));
 }
 static void pin_view(GtkButton *b, Source *s) {
-    (void)b;
     popdown(s);
     end_selection(s);
-    add_pin(s, TRUE);
+    add_pin(s, GTK_WIDGET(b) == s->peer_view ? s->peer : s, TRUE);
 }
 static void pin_region(GtkButton *b, Source *s) {
-    (void)b;
+    s->selecting_for_peer = GTK_WIDGET(b) == s->peer_region;
     popdown(s);
     if (s->state >= 2)
         return;
@@ -467,10 +488,46 @@ void gossamer_pins_shutter(Source *s, int closed) {
         gtk_widget_set_sensitive(s->menu, !closed);
     sync_capture(s);
 }
+static void set_peer(Source *s, Source *peer) {
+    s->peer = peer;
+    if (s->menu) {
+        gtk_widget_set_visible(s->peer_view, peer != NULL);
+        gtk_widget_set_visible(s->peer_region, peer != NULL);
+    }
+    if (!peer && s->selecting_for_peer) {
+        end_selection(s);
+        s->selecting_for_peer = FALSE;
+    }
+}
+void gossamer_pins_pair(Source *a, Source *b) {
+    set_peer(a, b);
+    set_peer(b, a);
+}
+void gossamer_pins_unpair(Source *s) {
+    Source *peer = s->peer;
+    if (!peer)
+        return;
+    set_peer(s, NULL);
+    set_peer(peer, NULL);
+    // Disconnect both directions before either overlay or its controls retire.
+    for (GList *l = s->subscribers, *next; l; l = next) {
+        Pin *p = l->data;
+        next = l->next;
+        if (p->destination == peer)
+            gtk_widget_destroy(p->area);
+    }
+    for (GList *l = s->pins, *next; l; l = next) {
+        Pin *p = l->data;
+        next = l->next;
+        if (p->source == peer)
+            gtk_widget_destroy(p->area);
+    }
+}
 static void retire(GtkWidget *overlay, Source *s) {
     (void)overlay;
     if (s->state == RETIRED)
         return;
+    gossamer_pins_unpair(s);
     step(s, RETIRE);
     sync_capture(s);
     g_signal_handlers_disconnect_by_data(s->view, s);
@@ -501,16 +558,24 @@ GtkWidget *gossamer_pins_button(Source *s) {
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(s->menu), pop);
     GtkWidget *view = gtk_button_new_with_label("Pin view");
     GtkWidget *region = gtk_button_new_with_label("Pin region");
+    s->peer_view = gtk_button_new_with_label("Pin view to other pane");
+    s->peer_region = gtk_button_new_with_label("Pin region to other pane");
+    gtk_widget_set_no_show_all(s->peer_view, TRUE);
+    gtk_widget_set_no_show_all(s->peer_region, TRUE);
     s->edit = gtk_check_button_new_with_label("Edit pins");
     s->remove = gtk_button_new_with_label("Remove last pin");
     gtk_widget_set_sensitive(s->remove, FALSE);
     gtk_container_add(GTK_CONTAINER(box), view);
     gtk_container_add(GTK_CONTAINER(box), region);
+    gtk_container_add(GTK_CONTAINER(box), s->peer_view);
+    gtk_container_add(GTK_CONTAINER(box), s->peer_region);
     gtk_container_add(GTK_CONTAINER(box), s->edit);
     gtk_container_add(GTK_CONTAINER(box), s->remove);
     g_signal_connect(s->remove, "clicked", G_CALLBACK(remove_last), s);
     g_signal_connect(view, "clicked", G_CALLBACK(pin_view), s);
     g_signal_connect(region, "clicked", G_CALLBACK(pin_region), s);
+    g_signal_connect(s->peer_view, "clicked", G_CALLBACK(pin_view), s);
+    g_signal_connect(s->peer_region, "clicked", G_CALLBACK(pin_region), s);
     g_signal_connect(s->edit, "toggled", G_CALLBACK(edit_pins), s);
     g_signal_connect(s->menu, "destroy", G_CALLBACK(menu_destroy), s);
     g_object_set_data_full(G_OBJECT(s->menu), "pin-source", g_rc_box_acquire(s), g_rc_box_release);

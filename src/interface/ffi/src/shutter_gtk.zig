@@ -11,7 +11,7 @@ extern fn gossamer_shutter_unwatch(?*anyopaque) void;
 extern fn gossamer_shutter_keys(Widget, *c.GtkAccelGroup) void;
 extern fn gossamer_shutter_first_press(*c.GtkAccelGroup) c_int;
 
-const Pins = opaque {};
+pub const Pins = opaque {};
 extern fn gossamer_pins_new(*c.GtkWidget, *c.GtkWidget, [*]const u8) *Pins;
 extern fn gossamer_pins_button(*Pins) Widget;
 extern fn gossamer_pins_shutter(*Pins, c_int) void;
