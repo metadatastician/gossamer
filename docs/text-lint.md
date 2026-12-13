@@ -23,7 +23,7 @@ Place an executable you trust in `$XDG_CONFIG_HOME/gossamer/lint.d/`. Its filena
 
 ```sh
 #!/bin/sh
-awk '/FIXME/ { printf "%d:%d: Unresolved FIXME\n", NR, index($0, "FIXME"); found=1 }
+awk '/DRAFTWORD/ { printf "%d:%d: Unresolved DRAFTWORD\n", NR, index($0, "DRAFTWORD"); found=1 }
      END { exit found ? 1 : 0 }'
 ```
 

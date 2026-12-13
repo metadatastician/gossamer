@@ -57,8 +57,8 @@ cat > "$XDG_CONFIG_HOME/gossamer/styles/Pilot/Draft.yml" <<'RULE'
 extends: existence
 message: 'Resolve the draft marker.'
 level: error
-tokens: ['FIXME']
+tokens: ['DRAFTWORD']
 RULE
-run 1 --provider vale <<< 'FIXME before shipping.'
+run 1 --provider vale <<< 'DRAFTWORD before shipping.'
 grep -F 'Pilot.Draft' "$d/out"
 echo 'PASS Vale, custom styles, provider discovery, input fidelity and error propagation'
