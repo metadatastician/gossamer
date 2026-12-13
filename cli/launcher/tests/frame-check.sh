@@ -3,7 +3,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-mode="${1:?expected lifecycle, layout, package or controls}"
+mode="${1:?expected lifecycle, layout, package, controls or accessibility}"
 host="${2:?expected launcher path}"
 guest="${3:-}"
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -403,6 +403,60 @@ controls() {
     finish 0
 }
 
+one_pane_control() { [[ $(control_rects Transmute | wc -l) == 1 ]]; }
+
+accessibility() {
+    cc -Wall -Wextra -Werror "$here/../../../scripts/tests/visible-control.c" -o "$work/control" \
+        $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+    export XDG_RUNTIME_DIR="$work/runtime"
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
+    cd "$here/../../../tests/fixtures/frame-project"
+    pattern='^Gossamer Packaged Pair'
+    local scenario a b first second edge closing survivor identity count pins
+    local -a ids
+    for scenario in plain pin-source pin-destination merged-source merged-destination; do
+        G_DEBUG=fatal-criticals start "$guest" --project
+        expect capture_pair
+        a=${ids[0]}; b=${ids[1]}
+        if (( $(rect "$a" | cut -d' ' -f1) > $(rect "$b" | cut -d' ' -f1) )); then
+            a=${ids[1]}; b=${ids[0]}
+        fi
+        closing=$a; survivor=$b
+        if [[ $scenario == *-destination ]]; then closing=$b; survivor=$a; fi
+        expect read_ipc "$survivor" >/dev/null
+        if [[ $scenario != plain ]]; then
+            pins=$(control_rects Pins | sort -nk1 | head -1)
+            click_rect "$pins"
+            expect "$work/control" "$child" click 'Pin view to other pane'
+            expect control_rects 'Pinned view' >/dev/null
+        fi
+        read -r identity count < <(read_ipc "$survivor")
+        if [[ $scenario == merged-* ]]; then
+            edge=right; first=$a; second=$b
+            xdotool windowsize "$a" 460 325 windowsize "$b" 460 325 windowmove "$a" 100 110 windowmove "$b" 650 110
+            sleep .3
+            clip
+            key "$a" m
+            expect hidden "$b"
+        fi
+        # Prime the bridge, disconnect the client, then reconnect after the close.
+        expect control_rects Transmute >/dev/null
+        "$work/close" "$closing"
+        expect hidden "$closing"
+        expect one_pane_control
+        control_hidden 'Pinned view'
+        expect "$work/control" "$child" click 'Shutter pane'
+        expect "$work/control" "$child" showing 'Pane shuttered'
+        expect "$work/control" "$child" click 'Open shutter'
+        expect advances "$survivor" "$identity" "$count"
+        read -r identity count < <(read_ipc "$survivor")
+        expect advances "$survivor" "$identity" "$count"
+        "$work/close" "$survivor"
+        finish 0
+        echo "PASS $scenario close, AT-SPI reconnect, survivor shutter and WebKit IPC"
+    done
+}
+
 negative() {
     local label=$1 body=$2 message=$3 first=${4:-} cleanup_message=${5:-} first_window
     cat > "$work/control.wat" <<WAT
@@ -480,6 +534,7 @@ lifecycle() {
 case "$mode" in
     lifecycle) lifecycle;;
     controls) controls;;
+    accessibility) accessibility;;
     layout|package) layout;;
     *) exit 2;;
 esac

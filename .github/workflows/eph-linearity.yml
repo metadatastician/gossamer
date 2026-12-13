@@ -131,3 +131,10 @@ jobs:
           prefix="$RUNNER_TEMP/frame-session"
           xvfb-run -a -s "-screen 0 1600x1100x24" dbus-run-session -- env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh controls \
             "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"
+
+      - name: Reconnect assistive clients after plain and pinned pane closes
+        timeout-minutes: 2
+        run: |
+          prefix="$RUNNER_TEMP/frame-session"
+          xvfb-run -a -s "-screen 0 1600x1100x24" dbus-run-session -- env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh accessibility \
+            "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"
