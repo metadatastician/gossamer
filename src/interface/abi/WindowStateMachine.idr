@@ -337,7 +337,7 @@ channelCode FrameOne = 257
 channelCode FrameTwo = 258
 
 public export
-data LayoutIntent = Clip | Unclip | Merge | Split | Reset
+data LayoutIntent = Clip | Unclip | Merge | Split | Reset | LockBoundary | UnlockBoundary
 
 public export
 intentCode : LayoutIntent -> Int32
@@ -346,9 +346,11 @@ intentCode Unclip = 4
 intentCode Merge = 5
 intentCode Split = 6
 intentCode Reset = 7
+intentCode LockBoundary = 8
+intentCode UnlockBoundary = 9
 
 public export
-data Relationship = Independent | Clipped | Merged
+data Relationship = Independent | Clipped | Merged | MergedLocked
 
 ||| A transition commits after the native effect acknowledges success.
 public export
@@ -357,6 +359,9 @@ afterLayout Independent Clip = Just Clipped
 afterLayout Clipped Unclip = Just Independent
 afterLayout Clipped Merge = Just Merged
 afterLayout Merged Split = Just Independent
+afterLayout MergedLocked Split = Just Independent
+afterLayout Merged LockBoundary = Just MergedLocked
+afterLayout MergedLocked UnlockBoundary = Just Merged
 afterLayout _ Reset = Just Independent
 afterLayout _ _ = Nothing
 
