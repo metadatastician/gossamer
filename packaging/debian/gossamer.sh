@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 set -eu
 bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1-}" = lint ]; then shift; exec "$bin_dir/gossamer-lint" "$@"; fi
 if [ "${1-}" = run ] && [ "${2-}" = --pair ]; then
     if [ "$#" -ne 2 ]; then
         printf '%s\n' 'Usage: gossamer run --pair' >&2

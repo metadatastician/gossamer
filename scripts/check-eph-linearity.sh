@@ -137,6 +137,28 @@ else
   fail=1
 fi
 
+# Check native tables against every transition of their compiled Ephapax owner.
+check_table() {
+  local module=$1 table=$2 states=$3 events=$4 state event
+  cp "ephapax/frames/$module.eph" "$tmp/policy.eph"
+  for ((state=0; state<states; state++)); do
+    for ((event=0; event<events; event++)); do
+      printf '\nfn cell%s%s(): I32 = transition(%s, %s)\n' "$state" "$event" "$state" "$event" >> "$tmp/policy.eph"
+    done
+  done
+  "$EPH" compile "$tmp/policy.eph" -o "$tmp/policy.wasm" --verify-ownership
+  wasm-interp "$tmp/policy.wasm" --dummy-import-func --run-all-exports > "$tmp/cells"
+  for ((state=0; state<states; state++)); do
+    for ((event=0; event<events; event++)); do
+      sed -n "s/^cell${state}${event}() => i32:\([0-9]\)$/\1/p" "$tmp/cells" | tr -d '\n'
+    done
+    printf '\n'
+  done > "$tmp/actual"
+  diff -u "src/interface/ffi/src/$table.transitions" "$tmp/actual" || fail=1
+}
+check_table Shutter shutter 4 3
+check_table PinSource pin-source 5 5
+
 # ── GitHub step summary ─────────────────────────────────────────────────────
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {

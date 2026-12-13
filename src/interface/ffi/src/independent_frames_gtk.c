@@ -25,7 +25,10 @@ enum Message {
     EMBEDDED,
     SPLIT,
     GONE,
-    DRIVE
+    DRIVE,
+    TOGGLE_DIVIDER,
+    TOGGLE_FRAME,
+    MESSAGE_COUNT
 };
 enum Edge { LEFT, RIGHT, TOP, BOTTOM };
 enum Phase { IDLE, AIM, CUE, OFFERED, CLIPPED, HOSTING, EMBEDDED_GUEST };
@@ -57,6 +60,8 @@ struct _Endpoint {
     Paint paint;
     FlagsFn flags;
 };
+
+extern int gossamer_frame_control_key(GtkWidget *window, guint key);
 
 static gboolean horizontal(enum Edge e) { return e == LEFT || e == RIGHT; }
 static enum Edge opposite(enum Edge e) { return (enum Edge)(e ^ 1); }
@@ -209,14 +214,33 @@ void gossamer_paned_set_editing(GtkWidget *pane, int editing) {
         gtk_style_context_add_class(style, "gossamer-layout-view");
     update_handle_input(pane);
 }
+static void keep_locked_position(GtkPaned *pane, GParamSpec *spec, gpointer data) {
+    (void)spec;
+    (void)data;
+    int *saved = g_object_get_data(G_OBJECT(pane), "gossamer-locked-boundary");
+    if (!saved) return;
+    int min, max;
+    g_object_get(pane, "min-position", &min, "max-position", &max, NULL);
+    int position = CLAMP(*saved, min, max);
+    if (gtk_paned_get_position(pane) != position)
+        gtk_paned_set_position(pane, position);
+}
 void gossamer_paned_install_layout(GtkWidget *pane) {
+    atk_object_set_name(gtk_widget_get_accessible(pane), "Merged divider");
+    g_signal_connect(pane, "notify::position", G_CALLBACK(keep_locked_position), NULL);
     gtk_paned_set_wide_handle(GTK_PANED(pane), TRUE);
     g_signal_connect_after(pane, "realize", G_CALLBACK(realize_handle), NULL);
     g_signal_connect(pane, "move-handle", G_CALLBACK(stop_handle_move), NULL);
     gossamer_paned_set_editing(pane, FALSE);
 }
 void gossamer_paned_set_boundary_locked(GtkWidget *pane, int locked) {
-    g_object_set_data(G_OBJECT(pane), "gossamer-locked-boundary", GINT_TO_POINTER(!!locked));
+    if (!!locked == gossamer_paned_boundary_locked(pane)) return;
+    int *saved = NULL;
+    if (locked) {
+        saved = g_new(int, 1);
+        *saved = gtk_paned_get_position(GTK_PANED(pane));
+    }
+    g_object_set_data_full(G_OBJECT(pane), "gossamer-locked-boundary", saved, g_free);
     update_handle_input(pane);
 }
 GtkWidget *gossamer_neighbors_pane(Endpoint *s) {
@@ -335,12 +359,18 @@ static void host_merge(Endpoint *s) {
 }
 static gboolean plug_key(GtkWidget *widget, GdkEventKey *event, Endpoint *s) {
     (void)widget;
-    if (event->keyval != GDK_KEY_s ||
-        (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != (GDK_CONTROL_MASK | GDK_MOD1_MASK))
+    if ((event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != (GDK_CONTROL_MASK | GDK_MOD1_MASK))
         return FALSE;
-    gossamer_neighbors_detach(s);
+    switch (event->keyval) {
+    case GDK_KEY_k: return gossamer_frame_control_key(s->window, GDK_KEY_k);
+    case GDK_KEY_s: gossamer_neighbors_detach(s); break;
+    case GDK_KEY_l: tell(s, TOGGLE_DIVIDER); break;
+    case GDK_KEY_f: tell(s, TOGGLE_FRAME); break;
+    default: return FALSE;
+    }
     return TRUE;
 }
+extern void gossamer_shutter_keys(GtkWidget *, GtkAccelGroup *);
 static void guest_merge(Endpoint *s, guint xid) {
     if (s->phase != CLIPPED || !xid || (flags(s) & LOCKED_SHAPE)) {
         tell(s, DROP);
@@ -351,6 +381,11 @@ static void guest_merge(Endpoint *s, guint xid) {
     s->saved = bounds(s);
     gtk_window_get_size(GTK_WINDOW(s->window), &s->client_w, &s->client_h);
     s->plug = gtk_plug_new(xid);
+    GtkAccelGroup *shortcuts = g_object_get_data(G_OBJECT(s->window), "gossamer-frame-shortcuts");
+    if (shortcuts) {
+        gtk_window_add_accel_group(GTK_WINDOW(s->plug), shortcuts);
+        gossamer_shutter_keys(s->plug, shortcuts);
+    }
     g_signal_connect(s->plug, "delete-event", G_CALLBACK(plug_lost), s);
     g_signal_connect(s->plug, "key-press-event", G_CALLBACK(plug_key), s);
     adopt(s->overlay, s->plug);
@@ -383,7 +418,7 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
     guint op, edge, f, xid;
     Rect r;
     g_variant_get(value, "(&su(iiii)uuu)", &display, &op, &r.x, &r.y, &r.w, &r.h, &edge, &f, &xid);
-    if (strcmp(display, s->display) || edge > BOTTOM || op > DRIVE)
+    if (strcmp(display, s->display) || edge > BOTTOM || op >= MESSAGE_COUNT)
         return;
     // Only bounded desktop geometry crosses the wire. Ignore malformed offers.
     if (r.x < -1000000 || r.x > 1000000 || r.y < -1000000 || r.y > 1000000 || r.w < 0 ||
@@ -462,6 +497,10 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
             advertise(s);
             paint(s);
         }
+        break;
+    case TOGGLE_DIVIDER:
+    case TOGGLE_FRAME:
+        if (s->phase == HOSTING) gossamer_frame_control_key(s->window, op == TOGGLE_FRAME ? GDK_KEY_f : GDK_KEY_l);
         break;
     case DRIVE:
         if (s->phase == CLIPPED)

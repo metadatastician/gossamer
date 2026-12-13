@@ -6,6 +6,9 @@ const gtk = @import("webview_gtk.zig");
 const c = gtk.c;
 const Handle = @import("main.zig").GossamerHandle;
 const Widget = *c.GtkWidget;
+const Pins = @import("shutter_gtk.zig").Pins;
+extern fn gossamer_pins_pair(*Pins, *Pins) void;
+extern fn gossamer_pins_unpair(*Pins) void;
 const Point = struct { x: c_int, y: c_int };
 const Size = struct { w: c_int, h: c_int };
 const Rect = struct { x: c_int, y: c_int, w: c_int, h: c_int };
@@ -32,6 +35,8 @@ pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 // A plain run owns one frame and discovers other CLI processes on the
 // session bus. The explicit paired launcher keeps its Ephapax intent path.
 const Endpoint = opaque {};
+extern fn gossamer_frame_control_key(window: Widget, keyval: c_uint) c_int;
+extern fn gossamer_frame_controls_install(window: Widget, menu_box: Widget, overlay: Widget, boundary_check: Widget) void;
 extern fn gossamer_neighbors_new(w: Widget, overlay: Widget, context: *Frame, paint: *const fn (*Frame, c_int, c_int, c_int, c_int, c_int) callconv(.c) void, flags: *const fn (*Frame) callconv(.c) c_uint) ?*Endpoint;
 extern fn gossamer_neighbors_free(e: *Endpoint) void;
 extern fn gossamer_neighbors_begin_geometry(e: *Endpoint) void;
@@ -207,6 +212,7 @@ pub const Session = struct {
     pub fn retire(s: *Session, index: usize) void {
         if (index >= s.frames.len or s.frames[index].retired) return;
         s.pending = null;
+        gossamer_pins_unpair(s.frames[index].handle.webview.shutter.pins);
         s.detach();
         const f = &s.frames[index];
         f.stopTimer();
@@ -608,6 +614,7 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     var modifiers: c.GdkModifierType = 0;
     _ = gdk_event_get_state(e, &modifiers);
     if (modifiers & (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK) == (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK)) {
+        if (gossamer_frame_control_key(f.window(), keyval) != 0) return 1;
         const intent: Intent = switch (keyval) {
             c.GDK_KEY_u => .unclip,
             c.GDK_KEY_m => .merge,
@@ -632,6 +639,13 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     }
     return 1;
 }
+fn realizeResizeGrip(grip: Widget, f: *Frame) callconv(.c) void {
+    if (c.gtk_window_get_resizable(@ptrCast(f.window())) == 0) return;
+    const cursor = c.gdk_cursor_new_from_name(c.gtk_widget_get_display(grip), "se-resize") orelse return;
+    defer c.g_object_unref(cursor);
+    c.gdk_window_set_cursor(c.gtk_widget_get_window(grip), cursor);
+}
+
 fn handleDrag(widget: Widget, f: *Frame) void {
     c.gtk_widget_set_can_focus(widget, 1);
     c.gtk_widget_add_events(widget, c.GDK_BUTTON_PRESS_MASK | c.GDK_BUTTON_RELEASE_MASK | c.GDK_POINTER_MOTION_MASK | c.GDK_KEY_PRESS_MASK);
@@ -673,15 +687,19 @@ fn showPaneControls(f: *Frame, merged: bool) void {
     const parent = c.gtk_widget_get_parent(button);
     if ((parent == f.pane_bar) == merged) return;
     if (c.gtk_menu_button_get_popover(@ptrCast(button))) |popover| c.gtk_popover_popdown(popover);
-    _ = c.g_object_ref(button);
-    c.gtk_container_remove(@ptrCast(parent), button);
-    if (merged) {
-        c.gtk_box_pack_end(@ptrCast(f.pane_bar), button, 0, 0, 0);
-    } else {
-        c.gtk_header_bar_pack_end(@ptrCast(f.handle.webview.header.?), button);
+    for ([_]Widget{ button, f.handle.webview.shutter.button.?, f.handle.webview.shutter.pin_button.? }) |control| {
+        _ = c.g_object_ref(control);
+        c.gtk_container_remove(@ptrCast(c.gtk_widget_get_parent(control)), control);
+        if (merged) {
+            c.gtk_box_pack_end(@ptrCast(f.pane_bar), control, 0, 0, 0);
+        } else if (control == f.handle.webview.shutter.pin_button.?) {
+            c.gtk_header_bar_pack_start(@ptrCast(f.handle.webview.header.?), control);
+        } else {
+            c.gtk_header_bar_pack_end(@ptrCast(f.handle.webview.header.?), control);
+        }
+        c.g_object_unref(control);
+        c.gtk_widget_show(control);
     }
-    c.g_object_unref(button);
-    c.gtk_widget_show(button);
     c.gtk_widget_set_visible(f.pane_bar, @intFromBool(merged));
 }
 
@@ -913,9 +931,11 @@ fn install(f: *Frame) void {
     c.gtk_widget_set_halign(f.grip, c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(f.grip, c.GTK_ALIGN_END);
     c.gtk_widget_set_tooltip_text(f.grip, "Resize window");
+    connect(f.grip, "realize", &realizeResizeGrip, f);
     handleDrag(f.grip, f);
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.grip);
     c.gtk_widget_show_all(f.overlay);
+    gossamer_frame_controls_install(w, options, f.overlay, f.boundary_check);
     f.seam = c.gtk_menu_button_new().?;
     f.icon = c.gtk_drawing_area_new().?;
     c.gtk_widget_set_size_request(f.icon, 20, 20);
@@ -1055,6 +1075,7 @@ fn installSession(s: *Session, a: *Handle, b: *Handle) bool {
         c.gtk_style_context_add_class(c.gtk_widget_get_style_context(f.window()), "gossamer-frame-pair");
         install(f);
     }
+    gossamer_pins_pair(a.webview.shutter.pins, b.webview.shutter.pins);
     // The application requested a pair. Leave a short initial drag between them.
     const screen = gtk.getScreenSize(&a.webview);
     const width: c_int = @intCast(@max(240, @min(600, screen[0] / 2 -| 22)));

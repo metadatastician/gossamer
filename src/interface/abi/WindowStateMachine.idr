@@ -368,3 +368,40 @@ afterLayout _ _ = Nothing
 export
 requiresClipBeforeMerge : afterLayout Independent Merge = Nothing
 requiresClipBeforeMerge = Refl
+
+||| Per-view restore ownership. A view closed by its user stays closed
+||| when a desktop-wide shutter operation ends.
+public export
+data PaneShutter = PaneOpen | PaneClosed | BossClosed | ClosedUnderBoss
+
+public export
+engageBoss : PaneShutter -> PaneShutter
+engageBoss PaneOpen = BossClosed
+engageBoss PaneClosed = ClosedUnderBoss
+engageBoss state = state
+
+public export
+releaseBoss : PaneShutter -> PaneShutter
+releaseBoss BossClosed = PaneOpen
+releaseBoss ClosedUnderBoss = PaneClosed
+releaseBoss state = state
+
+export
+manualShutterSurvivesBoss : releaseBoss (engageBoss PaneClosed) = PaneClosed
+manualShutterSurvivesBoss = Refl
+
+export
+bossRestoresOpenPane : releaseBoss (engageBoss PaneOpen) = PaneOpen
+bossRestoresOpenPane = Refl
+
+||| A snapshot carries the identity and generation of the source it borrowed.
+||| Closing a shutter invalidates that generation before the view can reopen.
+public export
+pinFrameAllowed : PaneShutter -> (source, ticketSource, generation, ticketGeneration : Nat) -> Bool
+pinFrameAllowed PaneOpen source ticketSource generation ticketGeneration =
+  source == ticketSource && generation == ticketGeneration
+pinFrameAllowed _ _ _ _ _ = False
+
+export
+bossBlocksPinDelivery : (s, t, g, h : Nat) -> pinFrameAllowed BossClosed s t g h = False
+bossBlocksPinDelivery s t g h = Refl

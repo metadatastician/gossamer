@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+set -eu
+config=${VALE_CONFIG_PATH:-${XDG_CONFIG_HOME:-"$HOME/.config"}/gossamer/vale.ini}
+if [ ! -f "$config" ] && [ -z "${VALE_CONFIG_PATH:-}" ]; then config="$(dirname "$0")/vale.ini"; fi
+if ! command -v vale >/dev/null 2>&1; then
+    echo 'Install the Vale CLI on PATH to enable this provider.' >&2
+    exit 2
+fi
+# --no-exit leaves engine/configuration failures distinct from alerts.
+if ! report=$(vale --config="$config" --ext=.txt --output=line --no-exit); then
+    printf '%s\n' "$report" >&2
+    exit 2
+fi
+if [ -n "$report" ]; then printf '%s\n' "$report"; exit 1; fi

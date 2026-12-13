@@ -1,14 +1,24 @@
 # Live pinning and shutters
 
-## First slice · shutters
+## GTK shutter controls
 
-Add **Shutter** to each view and give Gossamer a configurable command to
-shutter all of its windows. Keep the original view lease, its layout position,
-and its relationship to its neighbours. A closed shutter replaces the live
-surface with an opaque cover, blocks input to that view, and mutes its audio.
-Shuttering a source also covers and mutes every pin of that source. Window
-titles, thumbnails, newly opened windows and reconnecting portals need to
-honour the all-windows shutter while it is active.
+Use **Shutter pane** in the title bar or the merged pane's toolbar. The
+keyboard command for the focused pane is **Ctrl+Shift+F11**. With a Gossamer
+window focused, **Ctrl+Shift+F12** shutters every GTK pane sharing the user's
+runtime directory. Press it again from any Gossamer window to restore the
+panes it covered. A manually closed pane stays closed. New panes inherit
+the boss shutter, and closing the initiating window leaves it engaged.
+
+Closing a shutter replaces the live surface with a neutral cover, conceals
+the title, and mutes the main and docked WebKit views. Reopening restores
+each view's previous mute state. The Ephapax policy is compiled to Wasm in
+the ownership gate. The gate evaluates all twelve transitions and compares
+them to the finite table embedded by native builds.
+
+## Further shutter work
+
+Add configurable shortcut bindings. Qualify compositor thumbnails and
+reconnecting portals.
 
 For focus filtering, accept a selection of panes to keep visible and shutter
 the rest. Record which shutters that operation changed, so restoring the
@@ -28,15 +38,35 @@ reconnect and close. Measure the interval between the shortcut and the cover
 and check for exposed frames or audio. Test preview surfaces per platform and
 document the coverage observed.
 
-## Second slice · live pins
+## GTK live pins
 
-Start with **Pin view** and **Pin region** from a Gossamer-owned source. Show a
-live copy that can be moved, resized and magnified in Edit layout. Use
-click-through for the normal presentation, with keyboard access to reposition
-or remove it in editing. Preserve independent positioning for an interpreter
-or other persistent pin. Keep the whole source visible while a region is
-pinned. Treat a region as a fixed selection in source coordinates and
-recompute its display transform when the source is resized or scaled.
+Open **Pins** on the source pane. **Pin view** places a live copy of its
+visible WebKit viewport in a corner. **Pin region** lets you drag a rectangle
+over that viewport. You can also position the selection with the arrow keys,
+resize it with Shift+arrows, and confirm with Enter or cancel with Escape.
+The rectangle is stored in viewport coordinates. Scrolling changes what is
+visible there. In a paired session, **Pin view to other pane** and **Pin region
+to other pane** place the copy on the partner, whether the panes are separate,
+clipped, or merged. Select a region on the source. Manage the resulting pin
+from the destination. Clicks pass through to the content underneath.
+
+Use **Pins → Edit pins** to drag a pin or move it with the arrow keys. Scroll
+or press +/− to resize it. Delete removes the focused pin. **Remove last pin**
+also works from the menu. Pins follow the pane through reparenting. Each
+shares the source's capture loop, capped at eight requests per second with
+one request outstanding. Copies have no audio stream.
+
+Shuttering the source discards the shared image and cancels outstanding
+work. Its copies on the partner disappear until a fresh snapshot arrives after
+reopening. Closing either pane removes the shared pins and cancels any region
+selection that was targeting its partner. Local pins on the survivor keep working.
+The GTK adapter checks the source identity by keeping each completion on its
+originating source and checks its generation before accepting pixels.
+
+## Further live pin work
+
+Extend placement to independently launched processes. Coordinate pin editing
+with the merged frame's Edit layout command across process boundaries.
 
 Once the first source type works, accept approved PanLL or application feeds
 as full-view pins. A game or application can expose a separate camera or

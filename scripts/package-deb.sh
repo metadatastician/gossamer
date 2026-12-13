@@ -10,6 +10,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 chmod 0755 "$stage"
+sh scripts/install-text-lint.sh "$stage"
 install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib" \
   "$stage/usr/share/gossamer" "$stage/usr/include/gossamer"
 sed -e '/^#/d' -e '/./,$!d' -e "s/^Architecture:.*/Architecture: $arch/" \

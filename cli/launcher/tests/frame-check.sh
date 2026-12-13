@@ -19,6 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 cc -Wall -Wextra -Werror "$here/frame-close-x11.c" -lX11 -o "$work/close"
+if [[ $mode == package ]]; then
+    cc "$here/../../../scripts/tests/visible-control.c" -o "$work/visible" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+fi
 trace="$work/stderr"
 pattern='^Gossamer Ephapax Frame '
 if [[ $mode == package ]]; then pattern='^Gossamer Packaged Pair'; fi
@@ -54,6 +57,10 @@ named() {
 mapped() { windows | grep -qx "$1"; }
 hidden() { ! mapped "$1"; }
 both() { [[ $(windows | wc -l) == 2 ]]; }
+capture_pair() {
+    mapfile -t ids < <(windows)
+    [[ ${#ids[@]} == 2 ]]
+}
 
 read_ipc() {
     local title
@@ -110,8 +117,8 @@ clip() {
 layout() {
     local a b first second edge x y w h ident_a ident_b count_a count_b old pose_a pose_b
     if [[ $mode == package ]]; then start run --pair; else start "$guest"; fi
-    expect both
-    mapfile -t ids < <(windows)
+    local -a ids
+    expect capture_pair
     # Slot one is the frame at the left of the initial placement.
     a=${ids[0]}; b=${ids[1]}
     if (( $(rect "$a" | cut -d' ' -f1) > $(rect "$b" | cut -d' ' -f1) )); then
@@ -149,6 +156,9 @@ layout() {
         read -r ident_b count_b < <(read_ipc "$b")
         key "$first" m
         expect hidden "$second"
+        if [[ $mode == package && ( $edge == right || $edge == bottom ) ]]; then
+            bash "$here/../../../scripts/tests/merged-controls.sh" "$work/visible" "$child" "$first" "$edge"
+        fi
         expect advances "$a" "$ident_a" "$count_a"
         expect advances "$b" "$ident_b" "$count_b"
         read -r ident_a count_a < <(read_ipc "$a")
@@ -240,6 +250,7 @@ second_pane_start() {
 
 pane_spacing_grew() { (( $(second_pane_start) > $1 )); }
 
+two_view_pins() { [[ $(control_rects 'Pinned view' | wc -l) == 2 ]]; }
 pane_markers() { [[ $(control_rects 'Pane content marker' | wc -l) == "$1" ]]; }
 
 other_pane_still_gui() {
@@ -271,6 +282,8 @@ choose_form() {
 
 controls() {
     local a b first second edge before x y w h
+    export XDG_RUNTIME_DIR="$work/runtime"
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
     cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
     # The project route registers the views for Transmute in the native ABI.
     cp -R "$here/../../../tests/fixtures/frame-project" "$work/project"
@@ -300,6 +313,34 @@ controls() {
         [[ $(control_rects Transmute | wc -l) == 2 ]]
         control_hidden 'Window seam'
         expect pane_markers 2
+        # Keep the far pane manually shuttered across a desktop boss cycle.
+        local shutter_column=1 far
+        [[ $edge != bottom ]] || shutter_column=2
+        if [[ $edge == bottom ]]; then
+            click_rect "$(control_rects Pins | sort -nk"$shutter_column" | tail -1)"
+            expect "$work/control" "$child" click 'Pin view'
+            expect control_rects 'Pinned view' >/dev/null
+            click_rect "$(control_rects Pins | sort -nk"$shutter_column" | tail -1)"
+            expect "$work/control" "$child" click 'Pin view to other pane'
+        fi
+        expect two_view_pins
+        # Focus the far pane's Pins button and shutter it by key.
+        # Its pin must disappear while the host pane stays visible.
+        far=$(control_rects Pins | sort -nk"$shutter_column" | tail -1)
+        expect "$work/control" "$child" focus-rect Pins "$far"
+        xdotool key --clearmodifiers ctrl+shift+F11
+        expect pane_markers 1
+        expect control_hidden 'Pinned view'
+        xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F12
+        expect pane_markers 0
+        xdotool key --clearmodifiers ctrl+shift+F12
+        expect pane_markers 1
+        expect control_hidden 'Pinned view'
+        expect click_control 'Open shutter'
+        expect pane_markers 2
+        expect two_view_pins
+        echo "PASS $edge merged pane, boss shutter and selective restore of local and cross-pane pins"
+
         local viewing_start
         viewing_start=$(second_pane_start)
         expect click_control 'Edit layout'
@@ -353,7 +394,8 @@ controls() {
         expect mapped "$b"
         [[ $(control_rects Transmute | wc -l) == 2 ]]
         control_hidden 'Edit layout'
-        echo "PASS $edge merge hides the divider, edits and locks it, and splits using the seam menu"
+        expect two_view_pins
+        echo "PASS $edge merge hides the divider, edits and locks it, and preserves both pins through split"
     done
     "$work/close" "$a"
     expect hidden "$a"
