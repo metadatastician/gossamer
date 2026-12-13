@@ -32,6 +32,9 @@ pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 // A plain run owns one frame and discovers other CLI processes on the
 // session bus. The explicit paired launcher keeps its Ephapax intent path.
 const Endpoint = opaque {};
+extern fn gossamer_frame_control_key(window: Widget, keyval: c_uint) c_int;
+extern fn gossamer_frame_controls_install(window: Widget, menu_box: Widget, overlay: Widget) void;
+extern fn gossamer_frame_controls_merged(window: Widget, merged: c_int) void;
 extern fn gossamer_neighbors_new(w: Widget, overlay: Widget, context: *Frame, paint: *const fn (*Frame, c_int, c_int, c_int, c_int, c_int) callconv(.c) void, flags: *const fn (*Frame) callconv(.c) c_uint) ?*Endpoint;
 extern fn gossamer_neighbors_free(e: *Endpoint) void;
 extern fn gossamer_neighbors_begin_geometry(e: *Endpoint) void;
@@ -284,7 +287,7 @@ pub const Session = struct {
         s.clip = null;
         s.preview = null;
         for (&s.frames) |*f| {
-            c.gtk_widget_set_sensitive(f.locks_button, 1);
+            f.mergeControls(false);
             c.gtk_widget_show(f.grip);
             c.gtk_widget_show(f.window());
             c.gtk_window_resize(@ptrCast(f.window()), f.saved_size.w, f.saved_size.h);
@@ -335,6 +338,10 @@ pub const Frame = struct {
     }
     fn alive(f: *Frame) bool {
         return !f.retired and f.handle.webview.gtk_initialized;
+    }
+    fn mergeControls(f: *Frame, merged: bool) void {
+        for (f.checks) |b| c.gtk_widget_set_sensitive(b, @intFromBool(!merged));
+        gossamer_frame_controls_merged(f.window(), @intFromBool(merged));
     }
     fn anyLock(f: *Frame) bool {
         const locks = f.locks;
@@ -577,6 +584,7 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     var modifiers: c.GdkModifierType = 0;
     _ = gdk_event_get_state(e, &modifiers);
     if (modifiers & (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK) == (c.GDK_CONTROL_MASK | c.GDK_MOD1_MASK)) {
+        if (gossamer_frame_control_key(f.window(), keyval) != 0) return 1;
         const intent: Intent = switch (keyval) {
             c.GDK_KEY_u => .unclip,
             c.GDK_KEY_m => .merge,
@@ -653,7 +661,6 @@ fn mergeViews(s: *Session) bool {
         fr.saved = bounds(fr.window());
         fr.saved_size = size(fr.window());
         c.gtk_widget_hide(fr.grip);
-        c.gtk_widget_set_sensitive(fr.locks_button, 0);
     }
     c.gtk_paned_set_wide_handle(@ptrCast(pane), 1);
     adopt(host.overlay, pane);
@@ -667,6 +674,7 @@ fn mergeViews(s: *Session) bool {
     c.gtk_window_resize(@ptrCast(host.window()), if (j.edge.horizontal()) a.w + b.w else @max(a.w, b.w), if (j.edge.horizontal()) @max(a.h, b.h) else a.h + b.h);
     c.gtk_paned_set_position(@ptrCast(pane), if (j.edge.horizontal()) a.w else a.h);
     c.gtk_widget_show(pane);
+    for (&s.frames) |*fr| fr.mergeControls(true);
     s.draw();
     return true;
 }
@@ -799,6 +807,7 @@ fn install(f: *Frame) void {
     handleDrag(f.grip, f);
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.grip);
     c.gtk_widget_show_all(f.overlay);
+    gossamer_frame_controls_install(w, options, f.overlay);
     f.seam = c.gtk_menu_button_new().?;
     f.icon = c.gtk_drawing_area_new().?;
     c.gtk_widget_set_size_request(f.icon, 20, 20);
@@ -966,7 +975,7 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     if (!f.alive()) return;
     f.remote_edge = if (edge >= 0) @enumFromInt(@as(u2, @intCast(edge))) else null;
     f.remote_tab = tab != 0;
-    c.gtk_widget_set_sensitive(f.locks_button, @intFromBool(phase != 3));
+    f.mergeControls(phase == 3);
     c.gtk_widget_set_visible(f.grip, @intFromBool(phase != 3));
     const e = f.remote_edge orelse {
         c.gtk_widget_hide(f.seam);

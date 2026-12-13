@@ -146,6 +146,10 @@ for edge in right bottom left top; do
     expect hidden "$trailing"
     read -r _ ac <<< "$(ipc "$a")"; read -r _ bc <<< "$(ipc "$b")"
     expect alive_view "$a" "$aid" "$ac";expect alive_view "$b" "$bid" "$bc"
+    if [[ ${2:-} == --adjust-moves && ( $edge == right || $edge == bottom ) ]]; then
+        cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+        bash "$here/../../../scripts/tests/merged-controls.sh" "$work/control" "$first" "$leading" "$edge"
+    fi
     key "$leading" s;expect mapped "$trailing"
     echo "PASS $edge from separate launches: move, unclip, merge, IPC and split"
 done

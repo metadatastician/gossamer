@@ -19,6 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 cc -Wall -Wextra -Werror "$here/frame-close-x11.c" -lX11 -o "$work/close"
+if [[ $mode == package ]]; then
+    cc "$here/../../../scripts/tests/visible-control.c" -o "$work/visible" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+fi
 trace="$work/stderr"
 pattern='^Gossamer Ephapax Frame '
 if [[ $mode == package ]]; then pattern='^Gossamer Packaged Pair'; fi
@@ -149,6 +152,9 @@ layout() {
         read -r ident_b count_b < <(read_ipc "$b")
         key "$first" m
         expect hidden "$second"
+        if [[ $mode == package && ( $edge == right || $edge == bottom ) ]]; then
+            bash "$here/../../../scripts/tests/merged-controls.sh" "$work/visible" "$child" "$first" "$edge"
+        fi
         expect advances "$a" "$ident_a" "$count_a"
         expect advances "$b" "$ident_b" "$count_b"
         read -r ident_a count_a < <(read_ipc "$a")

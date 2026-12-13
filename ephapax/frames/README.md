@@ -28,6 +28,15 @@ Drag the title toward the peer until the jigsaw preview appears. The seam
 menu offers the relevant actions. The native Ctrl+Alt+U, Ctrl+Alt+M and
 Ctrl+Alt+S shortcuts dispatch the same intents.
 
+In a merged window, open **Locks → Lock merged divider** or press
+**Ctrl+Alt+L** to pin the current divider position. Use the same control to
+unlock it. Both panes stay interactive. Splitting clears the divider lock.
+**Ctrl+Alt+F** hides or restores the title bar and frame while preserving
+the live views. The **Restore frame** button also works with the mouse.
+**Ctrl+Alt+S** splits the views back into separate windows even with the
+divider locked. **Ctrl+Alt+K** checks the clipboard using the
+[desktop text linter](../../docs/text-lint.md).
+
 The standalone invocation loads an IPC fixture. The Debian and RPM
 entry point `gossamer run --pair` supplies the packaged guest and
 `--project` so it reads `gossamer.conf.json` and the configured frontend

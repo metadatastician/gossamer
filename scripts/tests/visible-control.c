@@ -27,14 +27,31 @@ static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gb
 }
 
 static gboolean query(AtspiAccessible *node, const char *operation) {
+    if (g_str_equal(operation, "showing")) return TRUE;
+    if (g_str_equal(operation, "value") || g_str_equal(operation, "adjust")) {
+        AtspiValue *value = atspi_accessible_get_value_iface(node);
+        if (!value) return FALSE;
+        double pos = atspi_value_get_current_value(value, NULL);
+        gboolean ok = TRUE;
+        if (g_str_equal(operation, "adjust")) {
+            double max = atspi_value_get_maximum_value(value, NULL);
+            ok = atspi_value_set_current_value(value, pos + (pos + 25 <= max ? 25 : -25), NULL);
+        } else printf("%.0f\n", pos);
+        g_object_unref(value);
+        return ok;
+    }
     if (g_str_equal(operation, "click")) {
         g_autoptr(AtspiAction) action = atspi_accessible_get_action_iface(node);
         return action && atspi_action_do_action(action, 0, NULL);
     }
-    if (g_str_equal(operation, "center-x2")) {
+    if (g_str_equal(operation, "center-x2") || g_str_equal(operation, "rect")) {
         g_autoptr(AtspiComponent) component = atspi_accessible_get_component_iface(node);
         g_autofree AtspiRect *r = component ? atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
         if (!r || r->width <= 0) return FALSE;
+        if (g_str_equal(operation, "rect")) {
+            printf("%d %d %d %d\n", r->x, r->y, r->width, r->height);
+            return TRUE;
+        }
         // Keep half-pixel centres exact for odd-sized controls.
         printf("%d\n", 2 * r->x + r->width);
         return TRUE;

@@ -25,7 +25,10 @@ enum Message {
     EMBEDDED,
     SPLIT,
     GONE,
-    DRIVE
+    DRIVE,
+    TOGGLE_DIVIDER,
+    TOGGLE_FRAME,
+    MESSAGE_COUNT
 };
 enum Edge { LEFT, RIGHT, TOP, BOTTOM };
 enum Phase { IDLE, AIM, CUE, OFFERED, CLIPPED, HOSTING, EMBEDDED_GUEST };
@@ -57,6 +60,8 @@ struct _Endpoint {
     Paint paint;
     FlagsFn flags;
 };
+
+extern int gossamer_frame_control_key(GtkWidget *window, guint key);
 
 static gboolean horizontal(enum Edge e) { return e == LEFT || e == RIGHT; }
 static enum Edge opposite(enum Edge e) { return (enum Edge)(e ^ 1); }
@@ -285,10 +290,15 @@ static void host_merge(Endpoint *s) {
 }
 static gboolean plug_key(GtkWidget *widget, GdkEventKey *event, Endpoint *s) {
     (void)widget;
-    if (event->keyval != GDK_KEY_s ||
-        (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != (GDK_CONTROL_MASK | GDK_MOD1_MASK))
+    if ((event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != (GDK_CONTROL_MASK | GDK_MOD1_MASK))
         return FALSE;
-    gossamer_neighbors_detach(s);
+    switch (event->keyval) {
+    case GDK_KEY_k: return gossamer_frame_control_key(s->window, GDK_KEY_k);
+    case GDK_KEY_s: gossamer_neighbors_detach(s); break;
+    case GDK_KEY_l: tell(s, TOGGLE_DIVIDER); break;
+    case GDK_KEY_f: tell(s, TOGGLE_FRAME); break;
+    default: return FALSE;
+    }
     return TRUE;
 }
 static void guest_merge(Endpoint *s, guint xid) {
@@ -333,7 +343,7 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
     guint op, edge, f, xid;
     Rect r;
     g_variant_get(value, "(&su(iiii)uuu)", &display, &op, &r.x, &r.y, &r.w, &r.h, &edge, &f, &xid);
-    if (strcmp(display, s->display) || edge > BOTTOM || op > DRIVE)
+    if (strcmp(display, s->display) || edge > BOTTOM || op >= MESSAGE_COUNT)
         return;
     // Only bounded desktop geometry crosses the wire. Ignore malformed offers.
     if (r.x < -1000000 || r.x > 1000000 || r.y < -1000000 || r.y > 1000000 || r.w < 0 ||
@@ -412,6 +422,10 @@ static void on_signal(GDBusConnection *bus, const gchar *sender, const gchar *pa
             advertise(s);
             paint(s);
         }
+        break;
+    case TOGGLE_DIVIDER:
+    case TOGGLE_FRAME:
+        if (s->phase == HOSTING) gossamer_frame_control_key(s->window, op == TOGGLE_FRAME ? GDK_KEY_f : GDK_KEY_l);
         break;
     case DRIVE:
         if (s->phase == CLIPPED)
