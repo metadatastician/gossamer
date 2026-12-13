@@ -57,6 +57,10 @@ named() {
 mapped() { windows | grep -qx "$1"; }
 hidden() { ! mapped "$1"; }
 both() { [[ $(windows | wc -l) == 2 ]]; }
+capture_pair() {
+    mapfile -t ids < <(windows)
+    [[ ${#ids[@]} == 2 ]]
+}
 
 read_ipc() {
     local title
@@ -113,8 +117,8 @@ clip() {
 layout() {
     local a b first second edge x y w h ident_a ident_b count_a count_b old pose_a pose_b
     if [[ $mode == package ]]; then start run --pair; else start "$guest"; fi
-    expect both
-    mapfile -t ids < <(windows)
+    local -a ids
+    expect capture_pair
     # Slot one is the frame at the left of the initial placement.
     a=${ids[0]}; b=${ids[1]}
     if (( $(rect "$a" | cut -d' ' -f1) > $(rect "$b" | cut -d' ' -f1) )); then

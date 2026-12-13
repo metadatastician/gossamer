@@ -47,4 +47,18 @@ if [[ -n ${DISPLAY:-} ]]; then
         xclip -selection "$source" -o | cmp "$text" -
     done
 fi
-echo 'PASS Vale, provider discovery, input fidelity and error propagation'
+mkdir -p "$XDG_CONFIG_HOME/gossamer/styles/Pilot"
+cat > "$XDG_CONFIG_HOME/gossamer/vale.ini" <<'CONFIG'
+StylesPath = styles
+[*.txt]
+BasedOnStyles = Pilot
+CONFIG
+cat > "$XDG_CONFIG_HOME/gossamer/styles/Pilot/Draft.yml" <<'RULE'
+extends: existence
+message: 'Resolve the draft marker.'
+level: error
+tokens: ['FIXME']
+RULE
+run 1 --provider vale <<< 'FIXME before shipping.'
+grep -F 'Pilot.Draft' "$d/out"
+echo 'PASS Vale, custom styles, provider discovery, input fidelity and error propagation'
