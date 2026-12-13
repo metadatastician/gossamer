@@ -281,6 +281,8 @@ choose_form() {
 
 controls() {
     local a b first second edge before x y w h
+    export XDG_RUNTIME_DIR="$work/runtime"
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
     cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
     # The project route registers the views for Transmute in the native ABI.
     cp -R "$here/../../../tests/fixtures/frame-project" "$work/project"
@@ -310,6 +312,20 @@ controls() {
         [[ $(control_rects Transmute | wc -l) == 2 ]]
         control_hidden 'Window seam'
         expect pane_markers 2
+        # Keep the far pane manually shuttered across a desktop boss cycle.
+        local shutter_column=1 far
+        [[ $edge != bottom ]] || shutter_column=2
+        far=$(control_rects 'Shutter pane' | sort -nk"$shutter_column" | tail -1)
+        click_rect "$far"
+        expect pane_markers 1
+        xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F12
+        expect pane_markers 0
+        xdotool key --clearmodifiers ctrl+shift+F12
+        expect pane_markers 1
+        expect click_control 'Open shutter'
+        expect pane_markers 2
+        echo "PASS $edge merged pane, boss shutter and selective restore"
+
         local viewing_start
         viewing_start=$(second_pane_start)
         expect click_control 'Edit layout'

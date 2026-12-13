@@ -1,14 +1,25 @@
 # Live pinning and shutters
 
-## First slice · shutters
+## GTK shutter controls
 
-Add **Shutter** to each view and give Gossamer a configurable command to
-shutter all of its windows. Keep the original view lease, its layout position,
-and its relationship to its neighbours. A closed shutter replaces the live
-surface with an opaque cover, blocks input to that view, and mutes its audio.
-Shuttering a source also covers and mutes every pin of that source. Window
-titles, thumbnails, newly opened windows and reconnecting portals need to
-honour the all-windows shutter while it is active.
+Use **Shutter pane** in the title bar or the merged pane's toolbar. The
+keyboard command for the focused pane is **Ctrl+Shift+F11**. With a Gossamer
+window focused, **Ctrl+Shift+F12** shutters every GTK pane sharing the user's
+runtime directory. Press it again from any Gossamer window to restore the
+panes it covered. A manually closed pane stays closed. New panes inherit
+the boss shutter, and closing the initiating window leaves it engaged.
+
+Closing a shutter replaces the live surface with a neutral cover, conceals
+the title, and mutes the main and docked WebKit views. Reopening restores
+each view's previous mute state. The Ephapax policy is compiled to Wasm in
+the ownership gate. The gate evaluates all twelve transitions and compares
+them to the finite table embedded by native builds.
+
+## Further shutter work
+
+Add configurable shortcut bindings. Qualify compositor thumbnails and
+reconnecting portals. When pins are available, closing a source shutter
+must also cover and mute every pin of that source.
 
 For focus filtering, accept a selection of panes to keep visible and shutter
 the rest. Record which shutters that operation changed, so restoring the

@@ -44,6 +44,7 @@ pub const WebviewState = struct {
     transmute_choices: ?[frame_modes.len]*c.GtkWidget = null,
     transmute_feedback: ?*c.GtkWidget = null,
     frame: ?*@import("frame_pair_gtk.zig").Frame = null,
+    shutter: @import("shutter_gtk.zig").Pane,
     limits: [4]c_int,
     exit_read_only: ?*c.GtkWidget = null,
     /// Whether GTK has been initialised (process-global)
@@ -154,16 +155,13 @@ pub fn create(
         return PlatformError.WebviewCreateFailed;
     };
 
-    // Add webview to window
-    c.gtk_container_add(@ptrCast(window), webview);
-
-    // Show everything unless the window should start hidden.
-    if (visible) {
-        c.gtk_widget_show_all(window);
-    }
+    const shutter = @import("shutter_gtk.zig").Pane.init(window, webview);
+    // attachLifecycle samples the desktop shutter before the first map.
+    _ = visible;
 
     return WebviewState{
         .limits = .{ @intCast(min_width), @intCast(min_height), if (max_width == 0) std.math.maxInt(c_int) else @intCast(max_width), if (max_height == 0) std.math.maxInt(c_int) else @intCast(max_height) },
+        .shutter = shutter,
         .window = window,
         .header = frame_header,
         .webview = webview,
@@ -277,7 +275,7 @@ pub fn eval(state: *WebviewState, js: [*:0]const u8) PlatformError!void {
 
 /// Set the window title.
 pub fn setTitle(state: *WebviewState, title: [*:0]const u8) PlatformError!void {
-    c.gtk_window_set_title(@ptrCast(state.window), title);
+    state.shutter.setTitle(state.window, title);
 }
 
 /// Resize the window.
@@ -379,7 +377,7 @@ pub fn separateFrame(state: *WebviewState) void {
 }
 
 fn contentRoot(state: *WebviewState) *c.GtkWidget {
-    return if (state.frame) |f| f.overlay else state.window;
+    return state.shutter.surface;
 }
 
 /// Run the GTK main event loop. Blocks until the window is closed.
@@ -423,6 +421,9 @@ pub fn dock(state: *WebviewState, url: [*:0]const u8, dock_width: u32) PlatformE
 
     // Create the dock webview
     const dock_wv = c.webkit_web_view_new() orelse return PlatformError.WebviewCreateFailed;
+
+    state.shutter.dock_was_muted = 0;
+    if (state.shutter.state != 0) c.webkit_web_view_set_is_muted(@ptrCast(dock_wv), 1);
 
     if (state.paned == null) {
         // First dock: reparent the main webview into a GtkPaned.
@@ -647,7 +648,9 @@ pub fn attachLifecycle(handle: *GossamerHandle) void {
     c.gtk_window_add_accel_group(@ptrCast(handle.webview.window), shortcuts);
     const release = c.g_cclosure_new(@ptrCast(&onGuardShortcut), handle, null);
     c.gtk_accel_group_connect(shortcuts, c.GDK_KEY_u, c.GDK_CONTROL_MASK | c.GDK_SHIFT_MASK, 0, release);
+    @import("shutter_gtk.zig").attach(handle, shortcuts.?);
     c.g_object_unref(shortcuts);
+    if (handle.visible) c.gtk_widget_show_all(handle.webview.window);
     _ = c.g_signal_connect_data(handle.webview.window, "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
 }
 
@@ -656,6 +659,7 @@ fn onWindowDestroy(_: ?*c.GtkWidget, user_data: ?*anyopaque) callconv(.c) void {
     // that fact before cleanup(), avoiding a second destroy of freed storage.
     if (user_data) |ptr| {
         const handle: *GossamerHandle = @ptrCast(@alignCast(ptr));
+        handle.webview.shutter.deinit();
         handle.webview.gtk_initialized = false;
         handle.closed = true;
         handle.visible = false;

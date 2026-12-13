@@ -370,6 +370,7 @@ static gboolean plug_key(GtkWidget *widget, GdkEventKey *event, Endpoint *s) {
     }
     return TRUE;
 }
+extern void gossamer_shutter_keys(GtkWidget *, GtkAccelGroup *);
 static void guest_merge(Endpoint *s, guint xid) {
     if (s->phase != CLIPPED || !xid || (flags(s) & LOCKED_SHAPE)) {
         tell(s, DROP);
@@ -380,6 +381,11 @@ static void guest_merge(Endpoint *s, guint xid) {
     s->saved = bounds(s);
     gtk_window_get_size(GTK_WINDOW(s->window), &s->client_w, &s->client_h);
     s->plug = gtk_plug_new(xid);
+    GtkAccelGroup *shortcuts = g_object_get_data(G_OBJECT(s->window), "gossamer-frame-shortcuts");
+    if (shortcuts) {
+        gtk_window_add_accel_group(GTK_WINDOW(s->plug), shortcuts);
+        gossamer_shutter_keys(s->plug, shortcuts);
+    }
     g_signal_connect(s->plug, "delete-event", G_CALLBACK(plug_lost), s);
     g_signal_connect(s->plug, "key-press-event", G_CALLBACK(plug_key), s);
     adopt(s->overlay, s->plug);

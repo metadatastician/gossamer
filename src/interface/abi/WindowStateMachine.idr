@@ -368,3 +368,28 @@ afterLayout _ _ = Nothing
 export
 requiresClipBeforeMerge : afterLayout Independent Merge = Nothing
 requiresClipBeforeMerge = Refl
+
+||| Per-view restore ownership. A view closed by its user stays closed
+||| when a desktop-wide shutter operation ends.
+public export
+data PaneShutter = PaneOpen | PaneClosed | BossClosed | ClosedUnderBoss
+
+public export
+engageBoss : PaneShutter -> PaneShutter
+engageBoss PaneOpen = BossClosed
+engageBoss PaneClosed = ClosedUnderBoss
+engageBoss state = state
+
+public export
+releaseBoss : PaneShutter -> PaneShutter
+releaseBoss BossClosed = PaneOpen
+releaseBoss ClosedUnderBoss = PaneClosed
+releaseBoss state = state
+
+export
+manualShutterSurvivesBoss : releaseBoss (engageBoss PaneClosed) = PaneClosed
+manualShutterSurvivesBoss = Refl
+
+export
+bossRestoresOpenPane : releaseBoss (engageBoss PaneOpen) = PaneOpen
+bossRestoresOpenPane = Refl
