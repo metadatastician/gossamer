@@ -9,6 +9,7 @@ const Widget = *c.GtkWidget;
 const Pins = @import("shutter_gtk.zig").Pins;
 extern fn gossamer_pins_pair(*Pins, *Pins) void;
 extern fn gossamer_pins_unpair(*Pins) void;
+extern fn gossamer_detach_closing_pane(Widget, Widget) void;
 const Point = struct { x: c_int, y: c_int };
 const Size = struct { w: c_int, h: c_int };
 const Rect = struct { x: c_int, y: c_int, w: c_int, h: c_int };
@@ -212,12 +213,12 @@ pub const Session = struct {
     pub fn retire(s: *Session, index: usize) void {
         if (index >= s.frames.len or s.frames[index].retired) return;
         s.pending = null;
-        gossamer_pins_unpair(s.frames[index].handle.webview.shutter.pins);
-        s.detach();
         const f = &s.frames[index];
+        gossamer_pins_unpair(f.handle.webview.shutter.pins);
         f.stopTimer();
-        f.handle.webview.frame = null;
         f.retired = true;
+        s.detach();
+        f.handle.webview.frame = null;
     }
 
     fn releaseStyle(s: *Session) void {
@@ -300,17 +301,26 @@ pub const Session = struct {
         const position = bounds(host.window());
         const dx = position.x - host.saved.x;
         const dy = position.y - host.saved.y;
-        _ = c.g_object_ref(host.content);
-        c.gtk_container_remove(@ptrCast(pane), host.content);
-        adopt(other.content, other.window());
-        c.gtk_widget_destroy(pane);
-        c.gtk_container_add(@ptrCast(host.window()), host.content);
-        c.g_object_unref(host.content);
+        if (other.retired) {
+            gossamer_detach_closing_pane(other.window(), other.content);
+        } else {
+            adopt(other.content, other.window());
+        }
+        // A closing host keeps its own subtree until GTK destroys the window.
+        // Reattaching it here would publish controls already due for retirement.
+        if (!host.retired) {
+            _ = c.g_object_ref(host.content);
+            c.gtk_container_remove(@ptrCast(pane), host.content);
+            c.gtk_widget_destroy(pane);
+            c.gtk_container_add(@ptrCast(host.window()), host.content);
+            c.g_object_unref(host.content);
+        }
         s.pane = null;
         s.host = null;
         s.clip = null;
         s.preview = null;
         for (&s.frames) |*f| {
+            if (f.retired) continue;
             showMergedControls(f, false);
             showPaneControls(f, false);
             c.gtk_widget_show(f.grip);

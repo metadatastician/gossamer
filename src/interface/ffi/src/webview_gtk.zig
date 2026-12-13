@@ -654,7 +654,10 @@ pub fn attachLifecycle(handle: *GossamerHandle) void {
     _ = c.g_signal_connect_data(handle.webview.window, "destroy", @ptrCast(&onWindowDestroy), handle, null, 0);
 }
 
-fn onWindowDestroy(_: ?*c.GtkWidget, user_data: ?*anyopaque) callconv(.c) void {
+extern fn gossamer_retire_pane_accessibles(window: *c.GtkWidget) void;
+
+fn onWindowDestroy(window: *c.GtkWidget, user_data: ?*anyopaque) callconv(.c) void {
+    gossamer_retire_pane_accessibles(window);
     // Native window-manager close already destroyed the GTK widget. Record
     // that fact before cleanup(), avoiding a second destroy of freed storage.
     if (user_data) |ptr| {
