@@ -11,6 +11,11 @@ extern fn gossamer_shutter_unwatch(?*anyopaque) void;
 extern fn gossamer_shutter_keys(Widget, *c.GtkAccelGroup) void;
 extern fn gossamer_shutter_first_press(*c.GtkAccelGroup) c_int;
 
+const Pins = opaque {};
+extern fn gossamer_pins_new(*c.GtkWidget, *c.GtkWidget, [*]const u8) *Pins;
+extern fn gossamer_pins_button(*Pins) Widget;
+extern fn gossamer_pins_shutter(*Pins, c_int) void;
+
 const Event = enum(usize) { toggle, engage, release };
 // Materialized from ephapax/frames/Shutter.eph and checked by the linearity gate.
 const transitions = @embedFile("shutter.transitions");
@@ -19,6 +24,8 @@ pub const Pane = struct {
     stack: Widget,
     surface: Widget,
     cover: Widget,
+    pins: *Pins,
+    pin_button: ?Widget = null,
     button: ?Widget = null,
     watch: ?*anyopaque = null,
     state: u8 = 0,
@@ -32,13 +39,16 @@ pub const Pane = struct {
         const cover = c.gtk_label_new("Pane shuttered").?;
         c.gtk_stack_set_transition_type(@ptrCast(stack), c.GTK_STACK_TRANSITION_TYPE_NONE);
         c.gtk_container_add(@ptrCast(surface), webview);
-        c.gtk_stack_add_named(@ptrCast(stack), surface, "live");
+        const overlay = c.gtk_overlay_new().?;
+        c.gtk_container_add(@ptrCast(overlay), surface);
+        const pins = gossamer_pins_new(overlay, webview, @embedFile("pin-source.transitions").ptr);
+        c.gtk_stack_add_named(@ptrCast(stack), overlay, "live");
         c.gtk_stack_add_named(@ptrCast(stack), cover, "closed");
         c.gtk_container_add(@ptrCast(window), stack);
         c.g_object_set_data(@ptrCast(window), "gossamer-webview", webview);
         c.gtk_widget_show_all(stack);
-        c.gtk_stack_set_visible_child(@ptrCast(stack), surface);
-        return .{ .stack = stack, .surface = surface, .cover = cover };
+        c.gtk_stack_set_visible_child_name(@ptrCast(stack), "live");
+        return .{ .stack = stack, .surface = surface, .cover = cover, .pins = pins };
     }
 
     pub fn setTitle(p: *Pane, window: Widget, title: [*:0]const u8) void {
@@ -66,6 +76,7 @@ fn apply(handle: *Handle, event: Event) void {
     p.state = transitions[@as(usize, prior) * 4 + @intFromEnum(event)] - '0';
     if (p.state == prior) return;
     if (prior == 0) {
+        gossamer_pins_shutter(p.pins, 1);
         const wk: *c.WebKitWebView = @ptrCast(view.webview);
         p.main_was_muted = c.webkit_web_view_get_is_muted(wk);
         c.webkit_web_view_set_is_muted(wk, 1);
@@ -77,7 +88,8 @@ fn apply(handle: *Handle, event: Event) void {
         c.gtk_window_set_title(@ptrCast(view.window), "Gossamer — shuttered");
         c.gtk_stack_set_visible_child(@ptrCast(p.stack), p.cover);
     } else if (p.state == 0) {
-        c.gtk_stack_set_visible_child(@ptrCast(p.stack), p.surface);
+        c.gtk_stack_set_visible_child_name(@ptrCast(p.stack), "live");
+        gossamer_pins_shutter(p.pins, 0);
         c.gtk_window_set_title(@ptrCast(view.window), p.saved_title);
         c.g_free(p.saved_title);
         p.saved_title = null;
@@ -123,6 +135,10 @@ pub fn attach(handle: *Handle, shortcuts: *c.GtkAccelGroup) void {
     const p = &view.shutter;
     c.g_object_set_data(@ptrCast(p.stack), "gossamer-shutter-handle", handle);
     if (view.header) |header| {
+        const pin_button = gossamer_pins_button(p.pins);
+        c.gtk_header_bar_pack_start(@ptrCast(header), pin_button);
+        c.gtk_widget_show(pin_button);
+        p.pin_button = pin_button;
         const button = c.gtk_button_new_from_icon_name("view-conceal-symbolic", c.GTK_ICON_SIZE_BUTTON).?;
         c.atk_object_set_name(c.gtk_widget_get_accessible(button), "Shutter pane");
         c.gtk_widget_set_tooltip_text(button, "Shutter pane (Ctrl+Shift+F11). Shutter all panes (Ctrl+Shift+F12)");

@@ -18,8 +18,7 @@ them to the finite table embedded by native builds.
 ## Further shutter work
 
 Add configurable shortcut bindings. Qualify compositor thumbnails and
-reconnecting portals. When pins are available, closing a source shutter
-must also cover and mute every pin of that source.
+reconnecting portals.
 
 For focus filtering, accept a selection of panes to keep visible and shutter
 the rest. Record which shutters that operation changed, so restoring the
@@ -39,15 +38,30 @@ reconnect and close. Measure the interval between the shortcut and the cover
 and check for exposed frames or audio. Test preview surfaces per platform and
 document the coverage observed.
 
-## Second slice · live pins
+## GTK live pins
 
-Start with **Pin view** and **Pin region** from a Gossamer-owned source. Show a
-live copy that can be moved, resized and magnified in Edit layout. Use
-click-through for the normal presentation, with keyboard access to reposition
-or remove it in editing. Preserve independent positioning for an interpreter
-or other persistent pin. Keep the whole source visible while a region is
-pinned. Treat a region as a fixed selection in source coordinates and
-recompute its display transform when the source is resized or scaled.
+Open **Pins** on the source pane. **Pin view** places a live copy of its
+visible WebKit viewport in a corner. **Pin region** lets you drag a rectangle
+over that viewport. You can also position the selection with the arrow keys,
+resize it with Shift+arrows, and confirm with Enter or cancel with Escape.
+The rectangle is stored in viewport coordinates. Scrolling changes what is
+visible there. The source stays interactive through the pinned copies.
+
+Use **Pins → Edit pins** to drag a pin or move it with the arrow keys. Scroll
+or press +/− to resize it. Delete removes the focused pin. **Remove last pin**
+also works from the menu. Pins follow the pane through reparenting. Each
+shares the source's capture loop, capped at eight requests per second with
+one request outstanding. Copies have no audio stream.
+
+Shuttering the source discards the shared image and cancels outstanding
+work. Reopening waits for a fresh snapshot. Retirement ends the subscription.
+The GTK adapter checks the source identity by keeping each completion on its
+originating source and checks its generation before accepting pixels.
+
+## Further live pin work
+
+Extend placement to a different destination pane. Coordinate pin editing
+with the merged frame's Edit layout command across process boundaries.
 
 Once the first source type works, accept approved PanLL or application feeds
 as full-view pins. A game or application can expose a separate camera or
