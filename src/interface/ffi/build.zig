@@ -126,7 +126,7 @@ fn linkPlatformLibs(b: *std.Build, module: *std.Build.Module, target: std.Build.
 fn addFrameInterop(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
     if (target.result.abi == .android or target.result.abi == .androideabi) return;
     switch (target.result.os.tag) {
-        .linux, .freebsd, .openbsd, .netbsd => module.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "independent_frames_gtk.c", "frame_controls_gtk.c", "shutter_bus_gtk.c" } }),
+        .linux, .freebsd, .openbsd, .netbsd => module.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "independent_frames_gtk.c", "frame_controls_gtk.c", "shutter_bus_gtk.c", "pins_gtk.c" } }),
         else => {},
     }
 }

@@ -137,23 +137,27 @@ else
   fail=1
 fi
 
-# Zero-argument probes work with the distro versions of WABT. Compile the
-# actual transition function and compare every native table cell to its result.
-cp ephapax/frames/Shutter.eph "$tmp/shutter.eph"
-for state in 0 1 2 3; do
-  for event in 0 1 2; do
-    printf '\nfn cell%s%s(): I32 = transition(%s, %s)\n' "$state" "$event" "$state" "$event" >> "$tmp/shutter.eph"
+# Check native tables against every transition of their compiled Ephapax owner.
+check_table() {
+  local module=$1 table=$2 states=$3 events=$4 state event
+  cp "ephapax/frames/$module.eph" "$tmp/policy.eph"
+  for ((state=0; state<states; state++)); do
+    for ((event=0; event<events; event++)); do
+      printf '\nfn cell%s%s(): I32 = transition(%s, %s)\n' "$state" "$event" "$state" "$event" >> "$tmp/policy.eph"
+    done
   done
-done
-"$EPH" compile "$tmp/shutter.eph" -o "$tmp/shutter.wasm" --verify-ownership
-wasm-interp "$tmp/shutter.wasm" --dummy-import-func --run-all-exports > "$tmp/cells"
-for state in 0 1 2 3; do
-  for event in 0 1 2; do
-    sed -n "s/^cell${state}${event}() => i32:\([0-3]\)$/\1/p" "$tmp/cells" | tr -d '\n'
-  done
-  printf '\n'
-done > "$tmp/shutter.transitions"
-diff -u src/interface/ffi/src/shutter.transitions "$tmp/shutter.transitions" || fail=1
+  "$EPH" compile "$tmp/policy.eph" -o "$tmp/policy.wasm" --verify-ownership
+  wasm-interp "$tmp/policy.wasm" --dummy-import-func --run-all-exports > "$tmp/cells"
+  for ((state=0; state<states; state++)); do
+    for ((event=0; event<events; event++)); do
+      sed -n "s/^cell${state}${event}() => i32:\([0-9]\)$/\1/p" "$tmp/cells" | tr -d '\n'
+    done
+    printf '\n'
+  done > "$tmp/actual"
+  diff -u "src/interface/ffi/src/$table.transitions" "$tmp/actual" || fail=1
+}
+check_table Shutter shutter 4 3
+check_table PinSource pin-source 5 5
 
 # ── GitHub step summary ─────────────────────────────────────────────────────
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

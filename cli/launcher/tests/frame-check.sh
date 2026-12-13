@@ -315,16 +315,27 @@ controls() {
         # Keep the far pane manually shuttered across a desktop boss cycle.
         local shutter_column=1 far
         [[ $edge != bottom ]] || shutter_column=2
-        far=$(control_rects 'Shutter pane' | sort -nk"$shutter_column" | tail -1)
-        click_rect "$far"
+        if [[ $edge == bottom ]]; then
+            click_rect "$(control_rects Pins | sort -nk"$shutter_column" | tail -1)"
+            expect "$work/control" "$child" click 'Pin view'
+        fi
+        expect control_rects 'Pinned view' >/dev/null
+        # Focus the far pane's Pins button and shutter it by key.
+        # Its pin must disappear while the host pane stays visible.
+        far=$(control_rects Pins | sort -nk"$shutter_column" | tail -1)
+        expect "$work/control" "$child" focus-rect Pins "$far"
+        xdotool key --clearmodifiers ctrl+shift+F11
         expect pane_markers 1
+        expect control_hidden 'Pinned view'
         xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F12
         expect pane_markers 0
         xdotool key --clearmodifiers ctrl+shift+F12
         expect pane_markers 1
+        expect control_hidden 'Pinned view'
         expect click_control 'Open shutter'
         expect pane_markers 2
-        echo "PASS $edge merged pane, boss shutter and selective restore"
+        expect control_rects 'Pinned view' >/dev/null
+        echo "PASS $edge merged pane, boss shutter and selective restore with a source pin"
 
         local viewing_start
         viewing_start=$(second_pane_start)
@@ -379,7 +390,8 @@ controls() {
         expect mapped "$b"
         [[ $(control_rects Transmute | wc -l) == 2 ]]
         control_hidden 'Edit layout'
-        echo "PASS $edge merge hides the divider, edits and locks it, and splits using the seam menu"
+        expect control_rects 'Pinned view' >/dev/null
+        echo "PASS $edge merge hides the divider, edits and locks it, and preserves the pin through split"
     done
     "$work/close" "$a"
     expect hidden "$a"

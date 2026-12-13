@@ -676,11 +676,13 @@ fn showPaneControls(f: *Frame, merged: bool) void {
     const parent = c.gtk_widget_get_parent(button);
     if ((parent == f.pane_bar) == merged) return;
     if (c.gtk_menu_button_get_popover(@ptrCast(button))) |popover| c.gtk_popover_popdown(popover);
-    for ([_]Widget{ button, f.handle.webview.shutter.button.? }) |control| {
+    for ([_]Widget{ button, f.handle.webview.shutter.button.?, f.handle.webview.shutter.pin_button.? }) |control| {
         _ = c.g_object_ref(control);
         c.gtk_container_remove(@ptrCast(c.gtk_widget_get_parent(control)), control);
         if (merged) {
             c.gtk_box_pack_end(@ptrCast(f.pane_bar), control, 0, 0, 0);
+        } else if (control == f.handle.webview.shutter.pin_button.?) {
+            c.gtk_header_bar_pack_start(@ptrCast(f.handle.webview.header.?), control);
         } else {
             c.gtk_header_bar_pack_end(@ptrCast(f.handle.webview.header.?), control);
         }

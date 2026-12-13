@@ -95,6 +95,16 @@ jobs:
           runtime=$(mktemp -d)
           xvfb-run -a env XDG_RUNTIME_DIR="$runtime" GDK_BACKEND=x11 "$RUNNER_TEMP/shutter-test"
 
+      - name: Verify live pin pixels and source shutter revocation
+        run: |
+          lib="$PWD/src/interface/ffi/zig-out/lib"
+          cc -Wall -Wextra -Werror src/interface/ffi/test/pins_gtk.c -o "$RUNNER_TEMP/pin-test" \
+            $(pkg-config --cflags --libs webkit2gtk-4.1) -L"$lib" -Wl,-rpath,"$lib" -lgossamer
+          for scale in 1 2; do
+            xvfb-run -a -s "-screen 0 1800x1200x24" env GDK_BACKEND=x11 GDK_SCALE="$scale" \
+              XDG_RUNTIME_DIR="$(mktemp -d)" "$RUNNER_TEMP/pin-test"
+          done
+
       - name: Build the Ephapax GTK session and its restricted host
         working-directory: cli/launcher
         run: |

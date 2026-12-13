@@ -393,3 +393,15 @@ manualShutterSurvivesBoss = Refl
 export
 bossRestoresOpenPane : releaseBoss (engageBoss PaneOpen) = PaneOpen
 bossRestoresOpenPane = Refl
+
+||| A snapshot carries the identity and generation of the source it borrowed.
+||| Closing a shutter invalidates that generation before the view can reopen.
+public export
+pinFrameAllowed : PaneShutter -> (source, ticketSource, generation, ticketGeneration : Nat) -> Bool
+pinFrameAllowed PaneOpen source ticketSource generation ticketGeneration =
+  source == ticketSource && generation == ticketGeneration
+pinFrameAllowed _ _ _ _ _ = False
+
+export
+bossBlocksPinDelivery : (s, t, g, h : Nat) -> pinFrameAllowed BossClosed s t g h = False
+bossBlocksPinDelivery s t g h = Refl
