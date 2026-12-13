@@ -635,6 +635,13 @@ fn key(_: Widget, e: *c.GdkEventKey, f: *Frame) callconv(.c) c_int {
     }
     return 1;
 }
+fn realizeResizeGrip(grip: Widget, f: *Frame) callconv(.c) void {
+    if (c.gtk_window_get_resizable(@ptrCast(f.window())) == 0) return;
+    const cursor = c.gdk_cursor_new_from_name(c.gtk_widget_get_display(grip), "se-resize") orelse return;
+    defer c.g_object_unref(cursor);
+    c.gdk_window_set_cursor(c.gtk_widget_get_window(grip), cursor);
+}
+
 fn handleDrag(widget: Widget, f: *Frame) void {
     c.gtk_widget_set_can_focus(widget, 1);
     c.gtk_widget_add_events(widget, c.GDK_BUTTON_PRESS_MASK | c.GDK_BUTTON_RELEASE_MASK | c.GDK_POINTER_MOTION_MASK | c.GDK_KEY_PRESS_MASK);
@@ -920,6 +927,7 @@ fn install(f: *Frame) void {
     c.gtk_widget_set_halign(f.grip, c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(f.grip, c.GTK_ALIGN_END);
     c.gtk_widget_set_tooltip_text(f.grip, "Resize window");
+    connect(f.grip, "realize", &realizeResizeGrip, f);
     handleDrag(f.grip, f);
     c.gtk_overlay_add_overlay(@ptrCast(f.overlay), f.grip);
     c.gtk_widget_show_all(f.overlay);
