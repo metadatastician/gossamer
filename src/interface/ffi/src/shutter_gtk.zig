@@ -12,7 +12,7 @@ extern fn gossamer_shutter_keys(Widget, *c.GtkAccelGroup) void;
 extern fn gossamer_shutter_first_press(*c.GtkAccelGroup) c_int;
 
 const Event = enum(usize) { toggle, engage, release };
-// Generated from ephapax/frames/Shutter.eph by scripts/tests/shutter-table.mjs.
+// Materialized from ephapax/frames/Shutter.eph and checked by the linearity gate.
 const transitions = @embedFile("shutter.transitions");
 
 pub const Pane = struct {

@@ -137,8 +137,22 @@ else
   fail=1
 fi
 
-"$EPH" compile ephapax/frames/Shutter.eph -o "$tmp/shutter.wasm" --verify-ownership
-node scripts/tests/shutter-table.mjs "$tmp/shutter.wasm" > "$tmp/shutter.transitions"
+# Zero-argument probes work with the distro versions of WABT. Compile the
+# actual transition function and compare every native table cell to its result.
+cp ephapax/frames/Shutter.eph "$tmp/shutter.eph"
+for state in 0 1 2 3; do
+  for event in 0 1 2; do
+    printf '\nfn cell%s%s(): I32 = transition(%s, %s)\n' "$state" "$event" "$state" "$event" >> "$tmp/shutter.eph"
+  done
+done
+"$EPH" compile "$tmp/shutter.eph" -o "$tmp/shutter.wasm" --verify-ownership
+wasm-interp "$tmp/shutter.wasm" --dummy-import-func --run-all-exports > "$tmp/cells"
+for state in 0 1 2 3; do
+  for event in 0 1 2; do
+    sed -n "s/^cell${state}${event}() => i32:\([0-3]\)$/\1/p" "$tmp/cells" | tr -d '\n'
+  done
+  printf '\n'
+done > "$tmp/shutter.transitions"
 diff -u src/interface/ffi/src/shutter.transitions "$tmp/shutter.transitions" || fail=1
 
 # ── GitHub step summary ─────────────────────────────────────────────────────

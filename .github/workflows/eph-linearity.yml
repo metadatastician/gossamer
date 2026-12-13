@@ -62,9 +62,6 @@ jobs:
           cargo build --locked --release --manifest-path "$src/Cargo.toml" --bin ephapax
           echo "EPHAPAX=$src/target/release/ephapax" >> "$GITHUB_ENV"
 
-      - name: Require ownership controls and compiled guest
-        run: ./scripts/check-eph-linearity.sh
-
       - name: Install Zig
         uses: goto-bus-stop/setup-zig@v2.2.1
         with:
@@ -72,6 +69,9 @@ jobs:
 
       - name: Install GTK and isolated display prerequisites
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libunwind-dev xvfb xauth xdotool x11-utils wabt libatspi2.0-dev at-spi2-core dbus-x11
+
+      - name: Require ownership controls and compiled guest
+        run: ./scripts/check-eph-linearity.sh
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
