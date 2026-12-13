@@ -28,7 +28,7 @@ Drag the title toward the peer until the jigsaw preview appears. The seam
 menu offers the relevant actions. The native Ctrl+Alt+U, Ctrl+Alt+M and
 Ctrl+Alt+S shortcuts dispatch the same intents.
 
-In a merged window, open **Locks → Lock merged divider** or press
+Choose **Edit layout** to show the merged divider. Open **Locks → Lock merge boundary** or press
 **Ctrl+Alt+L** to pin the current divider position. Use the same control to
 unlock it. Both panes stay interactive. Splitting clears the divider lock.
 **Ctrl+Alt+F** hides or restores the title bar and frame while preserving

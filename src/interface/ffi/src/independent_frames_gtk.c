@@ -214,14 +214,33 @@ void gossamer_paned_set_editing(GtkWidget *pane, int editing) {
         gtk_style_context_add_class(style, "gossamer-layout-view");
     update_handle_input(pane);
 }
+static void keep_locked_position(GtkPaned *pane, GParamSpec *spec, gpointer data) {
+    (void)spec;
+    (void)data;
+    int *saved = g_object_get_data(G_OBJECT(pane), "gossamer-locked-boundary");
+    if (!saved) return;
+    int min, max;
+    g_object_get(pane, "min-position", &min, "max-position", &max, NULL);
+    int position = CLAMP(*saved, min, max);
+    if (gtk_paned_get_position(pane) != position)
+        gtk_paned_set_position(pane, position);
+}
 void gossamer_paned_install_layout(GtkWidget *pane) {
+    atk_object_set_name(gtk_widget_get_accessible(pane), "Merged divider");
+    g_signal_connect(pane, "notify::position", G_CALLBACK(keep_locked_position), NULL);
     gtk_paned_set_wide_handle(GTK_PANED(pane), TRUE);
     g_signal_connect_after(pane, "realize", G_CALLBACK(realize_handle), NULL);
     g_signal_connect(pane, "move-handle", G_CALLBACK(stop_handle_move), NULL);
     gossamer_paned_set_editing(pane, FALSE);
 }
 void gossamer_paned_set_boundary_locked(GtkWidget *pane, int locked) {
-    g_object_set_data(G_OBJECT(pane), "gossamer-locked-boundary", GINT_TO_POINTER(!!locked));
+    if (!!locked == gossamer_paned_boundary_locked(pane)) return;
+    int *saved = NULL;
+    if (locked) {
+        saved = g_new(int, 1);
+        *saved = gtk_paned_get_position(GTK_PANED(pane));
+    }
+    g_object_set_data_full(G_OBJECT(pane), "gossamer-locked-boundary", saved, g_free);
     update_handle_input(pane);
 }
 GtkWidget *gossamer_neighbors_pane(Endpoint *s) {
