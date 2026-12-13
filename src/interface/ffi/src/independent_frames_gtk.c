@@ -172,6 +172,56 @@ static void adopt(GtkWidget *child, GtkWidget *container) {
     gtk_container_add(GTK_CONTAINER(container), child);
     g_object_unref(child);
 }
+int gossamer_paned_editing(GtkWidget *pane) {
+    return g_object_get_data(G_OBJECT(pane), "gossamer-editing-layout") != NULL;
+}
+int gossamer_paned_boundary_locked(GtkWidget *pane) {
+    return g_object_get_data(G_OBJECT(pane), "gossamer-locked-boundary") != NULL;
+}
+static gboolean can_move_handle(GtkWidget *pane) {
+    return gossamer_paned_editing(pane) && !gossamer_paned_boundary_locked(pane);
+}
+static gboolean stop_handle_move(GtkPaned *pane, GtkScrollType scroll, gpointer data) {
+    (void)scroll;
+    (void)data;
+    if (can_move_handle(GTK_WIDGET(pane)))
+        return FALSE;
+    g_signal_stop_emission_by_name(pane, "move-handle");
+    return TRUE;
+}
+static void update_handle_input(GtkWidget *pane) {
+    gboolean movable = can_move_handle(pane);
+    GdkWindow *handle = gtk_paned_get_handle_window(GTK_PANED(pane));
+    if (handle)
+        gdk_window_set_pass_through(handle, !movable);
+    gtk_widget_set_can_focus(pane, movable);
+}
+static void realize_handle(GtkWidget *pane, gpointer data) {
+    (void)data;
+    update_handle_input(pane);
+}
+void gossamer_paned_set_editing(GtkWidget *pane, int editing) {
+    GtkStyleContext *style = gtk_widget_get_style_context(pane);
+    g_object_set_data(G_OBJECT(pane), "gossamer-editing-layout", GINT_TO_POINTER(!!editing));
+    if (editing)
+        gtk_style_context_remove_class(style, "gossamer-layout-view");
+    else
+        gtk_style_context_add_class(style, "gossamer-layout-view");
+    update_handle_input(pane);
+}
+void gossamer_paned_install_layout(GtkWidget *pane) {
+    gtk_paned_set_wide_handle(GTK_PANED(pane), TRUE);
+    g_signal_connect_after(pane, "realize", G_CALLBACK(realize_handle), NULL);
+    g_signal_connect(pane, "move-handle", G_CALLBACK(stop_handle_move), NULL);
+    gossamer_paned_set_editing(pane, FALSE);
+}
+void gossamer_paned_set_boundary_locked(GtkWidget *pane, int locked) {
+    g_object_set_data(G_OBJECT(pane), "gossamer-locked-boundary", GINT_TO_POINTER(!!locked));
+    update_handle_input(pane);
+}
+GtkWidget *gossamer_neighbors_pane(Endpoint *s) {
+    return s->pane;
+}
 static void cancel_timeout(Endpoint *s) {
     if (s->timeout) {
         g_source_remove(s->timeout);
@@ -265,7 +315,7 @@ static void host_merge(Endpoint *s) {
     s->changing = TRUE;
     gboolean h = horizontal(s->edge);
     s->pane = gtk_paned_new(h ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
-    gtk_paned_set_wide_handle(GTK_PANED(s->pane), TRUE);
+    gossamer_paned_install_layout(s->pane);
     adopt(s->overlay, s->pane);
     s->socket = gtk_socket_new();
     gtk_paned_pack2(GTK_PANED(s->pane), s->socket, TRUE, TRUE);

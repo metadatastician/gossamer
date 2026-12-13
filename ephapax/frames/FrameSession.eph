@@ -23,6 +23,9 @@ fn nextRelation(relation: I32, event: I32): I32 =
   else if event == 4 && relation == 1 then 0
   else if event == 5 && relation == 1 then 2
   else if event == 6 && relation == 2 then 0
+  else if event == 6 && relation == 3 then 0
+  else if event == 8 && relation == 2 then 3
+  else if event == 9 && relation == 3 then 2
   else if event == 7 then 0
   else -1
 

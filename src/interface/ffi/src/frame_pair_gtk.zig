@@ -26,7 +26,7 @@ const Edge = enum {
         return e == .left or e == .right;
     }
 };
-pub const Intent = enum(c_int) { clip = 3, unclip = 4, merge = 5, split = 6, reset = 7 };
+pub const Intent = enum(c_int) { clip = 3, unclip = 4, merge = 5, split = 6, reset = 7, lock_boundary = 8, unlock_boundary = 9 };
 pub const IntentFn = *const fn (?*anyopaque, c_int) callconv(.c) void;
 
 // A plain run owns one frame and discovers other CLI processes on the
@@ -38,6 +38,12 @@ extern fn gossamer_neighbors_begin_geometry(e: *Endpoint) void;
 extern fn gossamer_neighbors_changed(e: *Endpoint) void;
 extern fn gossamer_neighbors_pins(e: *Endpoint) c_uint;
 extern fn gossamer_neighbors_merged(e: *Endpoint) c_int;
+extern fn gossamer_neighbors_pane(e: *Endpoint) ?Widget;
+extern fn gossamer_paned_boundary_locked(pane: Widget) c_int;
+extern fn gossamer_paned_set_boundary_locked(pane: Widget, locked: c_int) void;
+extern fn gossamer_paned_editing(pane: Widget) c_int;
+extern fn gossamer_paned_set_editing(pane: Widget, editing: c_int) void;
+extern fn gossamer_paned_install_layout(pane: Widget) void;
 extern fn gossamer_neighbors_drag(e: *Endpoint, x: c_int, y: c_int, w: c_int, h: c_int, drop: c_int) c_int;
 extern fn gossamer_neighbors_action(e: *Endpoint, event: c_int) void;
 extern fn gossamer_neighbors_detach(e: *Endpoint) void;
@@ -170,7 +176,12 @@ pub const Session = struct {
         const event = s.pending orelse return false;
         if (@intFromEnum(event) != value) return false;
         s.pending = null;
-        if (!accepted) return true;
+        if (!accepted) {
+            if (event == .lock_boundary or event == .unlock_boundary) {
+                if (s.host) |host| syncBoundaryCheck(host);
+            }
+            return true;
+        }
         switch (event) {
             .clip => {
                 const joint = s.preview orelse return false;
@@ -183,6 +194,12 @@ pub const Session = struct {
                 return true;
             },
             .merge => return mergeViews(s),
+            .lock_boundary, .unlock_boundary => {
+                const pane = s.pane orelse return false;
+                gossamer_paned_set_boundary_locked(pane, @intFromBool(event == .lock_boundary));
+                syncBoundaryCheck(s.host.?);
+                return true;
+            },
             .reset => return true,
         }
     }
@@ -219,8 +236,12 @@ pub const Session = struct {
                 continue;
             };
             const e = if (joint.leader == f) joint.edge else joint.edge.opposite();
-            // In the shared frame one button sits directly beside the divider.
-            if (s.pane != null and (e == .left or e == .top)) {
+            // The merged seam and its Split menu appear during layout editing.
+            const hide_seam = if (s.pane) |pane|
+                gossamer_paned_editing(pane) == 0 or e == .left or e == .top
+            else
+                false;
+            if (hide_seam) {
                 c.gtk_widget_hide(f.seam);
                 c.gtk_widget_queue_draw(f.window());
                 continue;
@@ -273,18 +294,19 @@ pub const Session = struct {
         const position = bounds(host.window());
         const dx = position.x - host.saved.x;
         const dy = position.y - host.saved.y;
-        _ = c.g_object_ref(host.overlay);
-        c.gtk_container_remove(@ptrCast(pane), host.overlay);
-        adopt(other.overlay, other.window());
+        _ = c.g_object_ref(host.content);
+        c.gtk_container_remove(@ptrCast(pane), host.content);
+        adopt(other.content, other.window());
         c.gtk_widget_destroy(pane);
-        c.gtk_container_add(@ptrCast(host.window()), host.overlay);
-        c.g_object_unref(host.overlay);
+        c.gtk_container_add(@ptrCast(host.window()), host.content);
+        c.g_object_unref(host.content);
         s.pane = null;
         s.host = null;
         s.clip = null;
         s.preview = null;
         for (&s.frames) |*f| {
-            c.gtk_widget_set_sensitive(f.locks_button, 1);
+            showMergedControls(f, false);
+            showPaneControls(f, false);
             c.gtk_widget_show(f.grip);
             c.gtk_widget_show(f.window());
             c.gtk_window_resize(@ptrCast(f.window()), f.saved_size.w, f.saved_size.h);
@@ -302,11 +324,16 @@ pub const Frame = struct {
     index: usize,
     handle: *Handle,
     overlay: Widget = undefined,
+    content: Widget = undefined,
+    pane_bar: Widget = undefined,
     seam: Widget = undefined,
     icon: Widget = undefined,
     cue_label: Widget = undefined,
     grip: Widget = undefined,
     locks_button: Widget = undefined,
+    boundary_check: Widget = undefined,
+    layout_button: Widget = undefined,
+    merged_locks_visible: bool = false,
     checks: [5]Widget = undefined,
     merge: Widget = undefined,
     split: Widget = undefined,
@@ -350,6 +377,10 @@ pub const Frame = struct {
     }
     pub fn changed(f: *Frame) void {
         if (f.endpoint) |e| gossamer_neighbors_changed(e);
+    }
+    fn ownedPane(f: *Frame) ?Widget {
+        if (f.endpoint) |endpoint| return gossamer_neighbors_pane(endpoint);
+        return if (f.session.host == f) f.session.pane else null;
     }
     pub fn isMerged(f: *Frame) bool {
         return if (f.endpoint) |e| gossamer_neighbors_merged(e) != 0 else f.session.pane != null;
@@ -637,6 +668,69 @@ fn toggle(button: Widget, f: *Frame) callconv(.c) void {
     // GTK geometry hints also include the client-side title bar and borders.
     if (f.independent) f.changed() else f.session.draw();
 }
+fn showPaneControls(f: *Frame, merged: bool) void {
+    const button = f.handle.webview.transmute_button orelse return;
+    const parent = c.gtk_widget_get_parent(button);
+    if ((parent == f.pane_bar) == merged) return;
+    if (c.gtk_menu_button_get_popover(@ptrCast(button))) |popover| c.gtk_popover_popdown(popover);
+    _ = c.g_object_ref(button);
+    c.gtk_container_remove(@ptrCast(parent), button);
+    if (merged) {
+        c.gtk_box_pack_end(@ptrCast(f.pane_bar), button, 0, 0, 0);
+    } else {
+        c.gtk_header_bar_pack_end(@ptrCast(f.handle.webview.header.?), button);
+    }
+    c.g_object_unref(button);
+    c.gtk_widget_show(button);
+    c.gtk_widget_set_visible(f.pane_bar, @intFromBool(merged));
+}
+
+fn syncBoundaryCheck(f: *Frame) void {
+    const pane = f.ownedPane() orelse return;
+    c.gtk_toggle_button_set_active(@ptrCast(f.boundary_check), gossamer_paned_boundary_locked(pane));
+}
+
+fn toggleBoundary(button: Widget, f: *Frame) callconv(.c) void {
+    const pane = f.ownedPane() orelse return;
+    const enabled = c.gtk_toggle_button_get_active(@ptrCast(button));
+    if (enabled == gossamer_paned_boundary_locked(pane)) return;
+    if (f.independent) {
+        gossamer_paned_set_boundary_locked(pane, enabled);
+        syncBoundaryCheck(f);
+    } else {
+        f.intent(if (enabled != 0) .lock_boundary else .unlock_boundary);
+    }
+}
+
+fn toggleLayout(_: Widget, f: *Frame) callconv(.c) void {
+    const pane = f.ownedPane() orelse return;
+    const editing = gossamer_paned_editing(pane) == 0;
+    gossamer_paned_set_editing(pane, @intFromBool(editing));
+    c.gtk_button_set_label(@ptrCast(f.layout_button), if (editing) "Done editing" else "Edit layout");
+    if (f.independent) {
+        c.gtk_widget_set_visible(f.seam, @intFromBool(editing and f.remote_edge != null));
+    } else {
+        f.session.draw();
+    }
+}
+
+fn showMergedControls(f: *Frame, merged_host: bool) void {
+    if (f.merged_locks_visible == merged_host) return;
+    f.merged_locks_visible = merged_host;
+    c.gtk_widget_set_visible(f.boundary_check, @intFromBool(merged_host));
+    c.gtk_widget_set_visible(f.layout_button, @intFromBool(merged_host));
+    c.gtk_button_set_label(@ptrCast(f.layout_button), "Edit layout");
+    c.gtk_widget_set_tooltip_text(f.locks_button, if (merged_host) "Lock the merged window or its divider" else null);
+    if (merged_host) {
+        syncBoundaryCheck(f);
+    } else {
+        // These locks belong to the merged frame, whose individual views are
+        // now being restored at their original sizes.
+        for (f.checks) |check| c.gtk_toggle_button_set_active(@ptrCast(check), 0);
+        c.gtk_toggle_button_set_active(@ptrCast(f.boundary_check), 0);
+    }
+}
+
 fn action(button: Widget, f: *Frame) callconv(.c) void {
     c.gtk_popover_popdown(@ptrCast(c.gtk_widget_get_ancestor(button, c.gtk_popover_get_type())));
     f.intent(if (button == f.unclip) .unclip else if (button == f.split) .split else .merge);
@@ -653,11 +747,12 @@ fn mergeViews(s: *Session) bool {
         fr.saved = bounds(fr.window());
         fr.saved_size = size(fr.window());
         c.gtk_widget_hide(fr.grip);
-        c.gtk_widget_set_sensitive(fr.locks_button, 0);
     }
-    c.gtk_paned_set_wide_handle(@ptrCast(pane), 1);
-    adopt(host.overlay, pane);
-    adopt(other.overlay, pane);
+    gossamer_paned_install_layout(pane);
+    adopt(host.content, pane);
+    adopt(other.content, pane);
+    showPaneControls(host, true);
+    showPaneControls(other, true);
     c.gtk_container_add(@ptrCast(host.window()), pane);
     s.pane = pane;
     s.host = host;
@@ -667,6 +762,7 @@ fn mergeViews(s: *Session) bool {
     c.gtk_window_resize(@ptrCast(host.window()), if (j.edge.horizontal()) a.w + b.w else @max(a.w, b.w), if (j.edge.horizontal()) @max(a.h, b.h) else a.h + b.h);
     c.gtk_paned_set_position(@ptrCast(pane), if (j.edge.horizontal()) a.w else a.h);
     c.gtk_widget_show(pane);
+    showMergedControls(host, true);
     s.draw();
     return true;
 }
@@ -785,12 +881,33 @@ fn install(f: *Frame) void {
         c.gtk_container_add(@ptrCast(options), check);
         connect(check, "toggled", &toggle, f);
     }
+    f.boundary_check = c.gtk_check_button_new_with_label("Lock merge boundary").?;
+    c.gtk_widget_set_no_show_all(f.boundary_check, 1);
+    c.gtk_container_add(@ptrCast(options), f.boundary_check);
+    connect(f.boundary_check, "toggled", &toggleBoundary, f);
     c.gtk_widget_show_all(options);
     c.gtk_header_bar_pack_start(@ptrCast(header), f.locks_button);
     c.gtk_widget_show(f.locks_button);
+    f.layout_button = c.gtk_button_new_with_label("Edit layout").?;
+    c.gtk_widget_set_no_show_all(f.layout_button, 1);
+    c.gtk_widget_set_tooltip_text(f.layout_button, "Show the divider and split controls");
+    c.gtk_header_bar_pack_start(@ptrCast(header), f.layout_button);
+    connect(f.layout_button, "clicked", &toggleLayout, f);
     f.overlay = c.gtk_overlay_new().?;
     adopt(c.gtk_bin_get_child(@ptrCast(w)).?, f.overlay);
-    c.gtk_container_add(@ptrCast(w), f.overlay);
+    f.content = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0).?;
+    f.pane_bar = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6).?;
+    c.gtk_widget_set_no_show_all(f.pane_bar, 1);
+    const pane_title = c.gtk_label_new(null);
+    c.gtk_label_set_xalign(@ptrCast(pane_title), 0);
+    c.gtk_label_set_ellipsize(@ptrCast(pane_title), c.PANGO_ELLIPSIZE_END);
+    _ = c.g_object_bind_property(w, "title", pane_title, "label", c.G_BINDING_SYNC_CREATE);
+    c.gtk_box_pack_start(@ptrCast(f.pane_bar), pane_title, 1, 1, 6);
+    c.gtk_widget_show(pane_title);
+    c.gtk_box_pack_start(@ptrCast(f.content), f.pane_bar, 0, 0, 0);
+    c.gtk_box_pack_start(@ptrCast(f.content), f.overlay, 1, 1, 0);
+    c.gtk_container_add(@ptrCast(w), f.content);
+    c.gtk_widget_show(f.content);
     f.grip = c.gtk_event_box_new().?;
     c.gtk_container_add(@ptrCast(f.grip), c.gtk_label_new(" ◢ "));
     c.gtk_widget_set_halign(f.grip, c.GTK_ALIGN_END);
@@ -832,7 +949,7 @@ fn install(f: *Frame) void {
 
 fn reconcile(f: *Frame) void {
     const s = f.session;
-    if (!f.alive() or c.gtk_widget_get_mapped(f.window()) == 0 or s.pane != null) return;
+    if (!f.alive() or c.gtk_widget_get_mapped(f.window()) == 0) return;
     var a = bounds(f.window());
     const previous = f.last;
     if (std.meta.eql(a, previous)) return;
@@ -845,7 +962,7 @@ fn reconcile(f: *Frame) void {
         const requested = f.constrain(actual);
         if (!std.meta.eql(actual, requested)) c.gtk_window_resize(@ptrCast(f.window()), requested.w, requested.h);
     }
-    if (s.clip) |j| sync_peer: {
+    if (if (s.pane == null) s.clip else null) |j| sync_peer: {
         if (!f.canJoin()) {
             s.detach();
             s.notify(.reset);
@@ -900,6 +1017,11 @@ fn installStyle(s: *Session, w: Widget) void {
     const style = c.gtk_css_provider_new();
     const css =
         \\window.gossamer-frame-pair, window.gossamer-frame-pair decoration { box-shadow: none; margin: 0; padding: 0; }
+        \\paned.gossamer-layout-view { -GtkPaned-handle-size: 0; }
+        \\paned.gossamer-layout-view > separator {
+        \\  min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0;
+        \\  background: none; box-shadow: none;
+        \\}
         \\button.top-clipped { min-height: 0; padding: 0 10px; border-width: 0 1px 1px; }
         \\button.gossamer-clip-ready:disabled {
         \\  background-image: none; background-color: #ffe17a; color: #18252a;
@@ -966,7 +1088,10 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
     if (!f.alive()) return;
     f.remote_edge = if (edge >= 0) @enumFromInt(@as(u2, @intCast(edge))) else null;
     f.remote_tab = tab != 0;
-    c.gtk_widget_set_sensitive(f.locks_button, @intFromBool(phase != 3));
+    const merged_host = f.ownedPane() != null;
+    showMergedControls(f, merged_host);
+    showPaneControls(f, phase == 3);
+    c.gtk_widget_set_sensitive(f.locks_button, @intFromBool(phase != 3 or merged_host));
     c.gtk_widget_set_visible(f.grip, @intFromBool(phase != 3));
     const e = f.remote_edge orelse {
         c.gtk_widget_hide(f.seam);
@@ -974,7 +1099,8 @@ fn paintNeighbor(f: *Frame, edge: c_int, phase: c_int, tab: c_int, can_merge: c_
         return;
     };
     showReleaseCue(f, phase == 1, f.remote_tab, e);
-    c.gtk_widget_show(f.seam);
+    const editing = if (f.ownedPane()) |pane| gossamer_paned_editing(pane) != 0 else false;
+    c.gtk_widget_set_visible(f.seam, @intFromBool(phase != 3 or editing));
     c.gtk_widget_set_margin_start(f.seam, 0);
     c.gtk_widget_set_margin_top(f.seam, 0);
     c.gtk_widget_set_halign(f.seam, if (e == .right) c.GTK_ALIGN_END else if (!e.horizontal() and phase == 3) c.GTK_ALIGN_CENTER else c.GTK_ALIGN_START);
@@ -1017,7 +1143,7 @@ pub fn runIndependent(handle: *Handle) void {
     defer session.releaseStyle();
     c.gtk_style_context_add_class(c.gtk_widget_get_style_context(w), "gossamer-frame-pair");
     install(f);
-    f.endpoint = gossamer_neighbors_new(w, f.overlay, f, &paintNeighbor, &ownFlags);
+    f.endpoint = gossamer_neighbors_new(w, f.content, f, &paintNeighbor, &ownFlags);
     connect(w, "configure-event", &configured, f);
     connect(w, "key-press-event", &key, f);
     gtk.run(state);

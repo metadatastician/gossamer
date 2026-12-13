@@ -3,7 +3,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-mode="${1:?expected lifecycle, layout or package}"
+mode="${1:?expected lifecycle, layout, package or controls}"
 host="${2:?expected launcher path}"
 guest="${3:-}"
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -189,6 +189,178 @@ layout() {
     echo 'PASS rejects merge before clip and restores survivor after merged host close'
 }
 
+control_rects() {
+    "$work/control" "$child" rects "$1"
+}
+
+click_rect() {
+    local x y w h
+    read -r x y w h <<< "$1"
+    xdotool mousemove "$((x+w/2))" "$((y+h/2))" click 1
+}
+
+click_control() {
+    local box
+    box=$(control_rects "$1") || return 1
+    click_rect "$box"
+}
+
+boundary() {
+    local x y w h
+    read -r x y w h < <(control_rects 'Window seam')
+    if [[ $edge == bottom ]]; then echo "$((y+h))"; else echo "$((x+w))"; fi
+}
+
+drag_boundary() {
+    local point=$1 start_x start_y dx=0 dy=0
+    if [[ $edge == bottom ]]; then
+        start_x=175; start_y=$((point+2)); dy=$2
+    else
+        start_x=$((point+2)); start_y=185; dx=$2
+    fi
+    xdotool mousemove "$start_x" "$start_y" sleep .1 mousedown 1 sleep .1 \
+        mousemove "$((start_x+dx))" "$((start_y+dy))" sleep .2 mouseup 1 sleep .3
+}
+
+change_boundary() {
+    local before after
+    before=$(boundary)
+    drag_boundary "$before" "$1"
+    after=$(boundary)
+    (( after-before >= 15 || before-after >= 15 ))
+}
+
+control_hidden() { ! control_rects "$1" >/dev/null; }
+
+second_pane_start() {
+    local column=1
+    if [[ $edge == bottom ]]; then column=2; fi
+    control_rects 'Pane content marker' | sort -n -k"$column","$column" | tail -1 | cut -d' ' -f"$column"
+}
+
+pane_spacing_grew() { (( $(second_pane_start) > $1 )); }
+
+pane_markers() { [[ $(control_rects 'Pane content marker' | wc -l) == "$1" ]]; }
+
+other_pane_still_gui() {
+    local x y seam coordinate
+    pane_markers 1 || return 1
+    read -r x y _ < <(control_rects 'Pane content marker')
+    seam=$(boundary)
+    if [[ $edge == bottom ]]; then coordinate=$y; else coordinate=$x; fi
+    if [[ $1 == 1 ]]; then (( coordinate >= seam )); else (( coordinate < seam )); fi
+}
+
+choose_form() {
+    local position=$1 label=$2 box
+    if [[ $edge == bottom ]]; then
+        box=$(control_rects Transmute | sort -n -k2,2 | sed -n "${position}p")
+    else
+        box=$(control_rects Transmute | sort -n -k1,1 | sed -n "${position}p")
+    fi
+    [[ -n $box ]]
+    click_rect "$box"
+    expect "$work/control" "$child" click "$label"
+    expect control_hidden "$label"
+    if [[ $label == 'Text (TUI)' ]]; then
+        expect other_pane_still_gui "$position"
+    else
+        expect pane_markers 2
+    fi
+}
+
+controls() {
+    local a b first second edge before x y w h
+    cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+    # The project route registers the views for Transmute in the native ABI.
+    cp -R "$here/../../../tests/fixtures/frame-project" "$work/project"
+    sed -i '/<label>/i<button type="button">Pane content marker</button>' "$work/project/index.html"
+    cd "$work/project"
+    pattern='^Gossamer Packaged Pair'
+    start "$guest" --project
+    expect both
+    local ids
+    mapfile -t ids < <(windows)
+    a=${ids[0]}; b=${ids[1]}
+    if (( $(rect "$a" | cut -d' ' -f1) > $(rect "$b" | cut -d' ' -f1) )); then
+        a=${ids[1]}; b=${ids[0]}
+    fi
+    first=$a; second=$b
+    expect read_ipc "$a" >/dev/null
+    expect read_ipc "$b" >/dev/null
+    for edge in bottom right; do
+        xdotool windowsize "$a" 460 325 windowsize "$b" 460 325 windowmove "$a" 100 110
+        if [[ $edge == bottom ]]; then xdotool windowmove "$b" 100 520; else xdotool windowmove "$b" 650 110; fi
+        sleep .3
+        clip
+        expect control_rects 'Window seam' >/dev/null
+        control_hidden 'Edit layout'
+        key "$a" m
+        expect hidden "$b"
+        [[ $(control_rects Transmute | wc -l) == 2 ]]
+        control_hidden 'Window seam'
+        expect pane_markers 2
+        local viewing_start
+        viewing_start=$(second_pane_start)
+        expect click_control 'Edit layout'
+        expect control_rects 'Window seam' >/dev/null
+        expect pane_spacing_grew "$viewing_start"
+        before=$(boundary)
+        expect click_control 'Done editing'
+        expect control_hidden 'Window seam'
+        drag_boundary "$before" 45
+        [[ $(second_pane_start) == "$viewing_start" ]]
+        expect click_control 'Edit layout'
+        [[ $(boundary) == "$before" ]]
+        change_boundary 45
+        expect click_control Locks
+        expect click_control 'Lock merge boundary'
+        expect grep -q 'layout 8 allow 1 applied 1' "$trace"
+        xdotool key Escape sleep .3
+        before=$(boundary)
+        drag_boundary "$before" -45
+        [[ $(boundary) == "$before" ]]
+        expect click_control 'Done editing'
+        expect control_hidden 'Window seam'
+        expect click_control 'Edit layout'
+        before=$(boundary)
+        drag_boundary "$before" -45
+        [[ $(boundary) == "$before" ]]
+        expect click_control Locks
+        expect click_control 'Lock merge boundary'
+        expect grep -q 'layout 9 allow 1 applied 1' "$trace"
+        xdotool key Escape sleep .3
+        change_boundary -45
+        choose_form 1 'Text (TUI)'
+        change_boundary 45
+        choose_form 1 'Graphical (GUI)'
+        choose_form 2 'Text (TUI)'
+        change_boundary -45
+        choose_form 2 'Graphical (GUI)'
+        expect click_control Locks
+        expect click_control 'Lock width'
+        xdotool key Escape sleep .3
+        read -r x y w h < <(rect "$a")
+        local right=$((x+w-3)) middle=$((y+h/2))
+        xdotool mousemove "$right" "$middle" sleep .1 mousedown 1 sleep .1             mousemove "$((right+55))" "$middle" sleep .25 mouseup 1 sleep .35
+        [[ $(rect "$a" | cut -d' ' -f3) == "$w" ]]
+        expect click_control Locks
+        expect click_control 'Lock width'
+        xdotool key Escape sleep .3 mousemove "$right" "$middle" sleep .1 mousedown 1 sleep .1             mousemove "$((right+55))" "$middle" sleep .25 mouseup 1 sleep .35
+        (( $(rect "$a" | cut -d' ' -f3) >= w+30 ))
+        expect click_control 'Window seam'
+        expect click_control Split
+        expect mapped "$b"
+        [[ $(control_rects Transmute | wc -l) == 2 ]]
+        control_hidden 'Edit layout'
+        echo "PASS $edge merge hides the divider, edits and locks it, and splits using the seam menu"
+    done
+    "$work/close" "$a"
+    expect hidden "$a"
+    "$work/close" "$b"
+    finish 0
+}
+
 negative() {
     local label=$1 body=$2 message=$3 first=${4:-} cleanup_message=${5:-} first_window
     cat > "$work/control.wat" <<WAT
@@ -265,6 +437,7 @@ lifecycle() {
 
 case "$mode" in
     lifecycle) lifecycle;;
+    controls) controls;;
     layout|package) layout;;
     *) exit 2;;
 esac

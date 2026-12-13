@@ -28,6 +28,9 @@ for dir in a b; do
     cp -R "$here/../../../tests/fixtures/frame-project" "$work/$dir"
 done
 cc "$here/frame-close-x11.c" -lX11 -o "$work/close"
+if [[ ${2:-} == --adjust-moves ]]; then
+    cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+fi
 expect() {
     for _ in {1..100}; do if "$@"; then return 0; fi; sleep .08; done
     echo "Timeout waiting for $*" >&2
@@ -68,6 +71,7 @@ drag() {
     xdotool mouseup 1 sleep .3
 }
 key() { xdotool windowfocus "$1" key --clearmodifiers "ctrl+alt+$2" sleep .3; }
+control_hidden() { ! "$work/control" "$1" rects "$2"; }
 position() { [[ $(rect "$1") == "$2 $3 $4 $5" ]]; }
 (cd "$work/a" && exec "$host" run) >"$work/a.log" 2>&1 & first=$!
 expect find_window "$first" >/dev/null
@@ -133,7 +137,6 @@ for edge in right bottom left top; do
         xdotool mouseup 1
         resizing=0
         expect touching_vertically "$a" "$b"
-        cc "$here/../../../scripts/tests/visible-control.c" -o "$work/control" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
         expect seam_centers_aligned
         echo 'PASS stacked seam controls align after resize'
     fi
@@ -144,6 +147,17 @@ for edge in right bottom left top; do
     drag "$a" "$dx" "$dy"
     key "$trailing" m
     expect hidden "$trailing"
+    if [[ ${2:-} == --adjust-moves ]]; then
+        host_pid=$first
+        if [[ $leading == "$b" ]]; then host_pid=$second; fi
+        expect "$work/control" "$host_pid" rects 'Edit layout' >/dev/null
+        expect control_hidden "$host_pid" 'Window seam'
+        expect "$work/control" "$host_pid" click 'Edit layout'
+        expect "$work/control" "$host_pid" rects 'Window seam' >/dev/null
+        expect "$work/control" "$host_pid" click 'Done editing'
+        expect control_hidden "$host_pid" 'Window seam'
+        echo "PASS $edge standalone merge shows the divider only during layout editing"
+    fi
     read -r _ ac <<< "$(ipc "$a")"; read -r _ bc <<< "$(ipc "$b")"
     expect alive_view "$a" "$aid" "$ac";expect alive_view "$b" "$bid" "$bc"
     key "$leading" s;expect mapped "$trailing"
