@@ -17,6 +17,7 @@ extern fn gossamer_frame_gtk_apply(*anyopaque, c_int, u8) u8;
 extern fn gossamer_frame_gtk_retire(*anyopaque, u32) void;
 extern fn gossamer_frame_gtk_finish(*anyopaque) void;
 extern fn gossamer_load_html(u64, [*:0]const u8) c_int;
+extern fn gossamer_set_title(u64, [*:0]const u8) c_int;
 extern fn gossamer_destroy(u64) void;
 extern fn gossamer_channel_open(u64) u64;
 extern fn gossamer_channel_bind_async(u64, [*:0]const u8, IpcCallback, ?*anyopaque) c_int;
@@ -165,7 +166,7 @@ fn updateTitle(view: *gtk.WebKitWebView, _: *gtk.GParamSpec, data: *anyopaque) c
     const response = gtk.webkit_web_view_get_title(view) orelse return;
     var buffer: [96]u8 = undefined;
     const title = std.fmt.bufPrintZ(&buffer, "Gossamer Ephapax Frame {d} | {s}", .{ slot.slot_id, std.mem.span(response) }) catch return;
-    gtk.gtk_window_set_title(@ptrCast(slot.window.?), title.ptr);
+    _ = gossamer_set_title(slot.view, title.ptr);
 }
 
 fn openChannel(data: ?*anyopaque, _: ?*wasm.wasmtime_caller_t, args: [*c]const wasm.wasmtime_val_t, _: usize, results: [*c]wasm.wasmtime_val_t, _: usize) callconv(.c) ?*wasm.wasm_trap_t {
@@ -183,7 +184,7 @@ fn openChannel(data: ?*anyopaque, _: ?*wasm.wasmtime_caller_t, args: [*c]const w
     } else {
         if (gossamer_channel_bind_async(slot.channel, "frame_ping", &ping, slot) != 0)
             return trap("IPC channel binding failed");
-        const webview = gtk.gtk_bin_get_child(@ptrCast(slot.window.?)) orelse return trap("WebKit widget unavailable");
+        const webview = gtk.g_object_get_data(@ptrCast(slot.window.?), "gossamer-webview") orelse return trap("WebKit widget unavailable");
         _ = gtk.g_signal_connect_data(webview, "notify::title", @ptrCast(&updateTitle), slot, null, 0);
         if (gossamer_load_html(slot.view, content) != 0) return trap("WebKit load failed");
     }

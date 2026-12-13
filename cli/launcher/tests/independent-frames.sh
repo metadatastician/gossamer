@@ -8,6 +8,8 @@ export GDK_BACKEND=x11 LC_ALL=C
 host=$(realpath "${1:?path to gossamer CLI}")
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
+export XDG_RUNTIME_DIR="$work/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 first= second= wm= resizing=0
 cleanup() {
     if (( resizing )); then xdotool mouseup 1 2>/dev/null || true; fi
@@ -106,6 +108,18 @@ b=$(find_window "$second")
 [[ $first != "$second" && $a != "$b" ]]
 read -r bid count <<< "$(ipc "$b")"
 expect alive_view "$b" "$bid" "$count"
+shuttered() { [[ $(xdotool getwindowname "$1") == 'Gossamer — shuttered' ]]; }
+xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F11
+expect shuttered "$a"
+xdotool windowfocus "$b" key --clearmodifiers ctrl+shift+F12
+expect shuttered "$b"
+# Restore from the other process; its manually closed pane must stay closed.
+xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F12
+expect alive_view "$b" "$bid" "$count"
+shuttered "$a"
+xdotool key --clearmodifiers ctrl+shift+F11
+expect alive_view "$a" "$aid" 0
+echo 'PASS cross-process boss shutter and selective restore'
 for edge in right bottom left top; do
     leading=$a; trailing=$b
     if [[ $edge == left || $edge == top ]]; then leading=$b;trailing=$a;fi

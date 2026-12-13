@@ -137,6 +137,10 @@ else
   fail=1
 fi
 
+"$EPH" compile ephapax/frames/Shutter.eph -o "$tmp/shutter.wasm" --verify-ownership
+node scripts/tests/shutter-table.mjs "$tmp/shutter.wasm" > "$tmp/shutter.transitions"
+diff -u src/interface/ffi/src/shutter.transitions "$tmp/shutter.transitions" || fail=1
+
 # ── GitHub step summary ─────────────────────────────────────────────────────
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {

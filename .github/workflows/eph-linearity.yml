@@ -87,6 +87,14 @@ jobs:
         working-directory: src/interface/ffi
         run: zig build -Doptimize=ReleaseSafe
 
+      - name: Verify shutter visibility and WebKit mute state
+        run: |
+          lib="$PWD/src/interface/ffi/zig-out/lib"
+          cc -Wall -Wextra -Werror src/interface/ffi/test/shutter_gtk.c -o "$RUNNER_TEMP/shutter-test" \
+            $(pkg-config --cflags --libs webkit2gtk-4.1) -L"$lib" -Wl,-rpath,"$lib" -lgossamer
+          runtime=$(mktemp -d)
+          xvfb-run -a env XDG_RUNTIME_DIR="$runtime" GDK_BACKEND=x11 "$RUNNER_TEMP/shutter-test"
+
       - name: Build the Ephapax GTK session and its restricted host
         working-directory: cli/launcher
         run: |

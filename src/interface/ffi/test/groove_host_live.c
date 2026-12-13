@@ -145,7 +145,7 @@ static void run_window(int which, int posture, unsigned ttl) {
         native_window = candidate;
     }
     check(native_window != NULL, "owned GTK window missing before document load");
-    GtkWidget *view = gtk_bin_get_child(GTK_BIN(native_window));
+    GtkWidget *view = g_object_get_data(G_OBJECT(native_window), "gossamer-webview");
     check(WEBKIT_IS_WEB_VIEW(view), "expected actual WebKit view");
     g_signal_connect(view, "load-changed", G_CALLBACK(loaded), NULL);
     g_list_free(windows);
