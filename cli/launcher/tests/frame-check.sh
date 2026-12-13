@@ -317,11 +317,14 @@ controls() {
         [[ $edge != bottom ]] || shutter_column=2
         if [[ $edge == bottom ]]; then
             click_rect "$(control_rects Pins | sort -nk"$shutter_column" | tail -1)"
-            expect click_control 'Pin view'
+            expect "$work/control" "$child" click 'Pin view'
         fi
         expect control_rects 'Pinned view' >/dev/null
-        far=$(control_rects 'Shutter pane' | sort -nk"$shutter_column" | tail -1)
-        click_rect "$far"
+        # Focus the far pane's Pins button and shutter it by key.
+        # Its pin must disappear while the host pane stays visible.
+        far=$(control_rects Pins | sort -nk"$shutter_column" | tail -1)
+        expect "$work/control" "$child" focus-rect Pins "$far"
+        xdotool key --clearmodifiers ctrl+shift+F11
         expect pane_markers 1
         expect control_hidden 'Pinned view'
         xdotool windowfocus "$a" key --clearmodifiers ctrl+shift+F12

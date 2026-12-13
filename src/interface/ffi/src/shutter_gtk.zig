@@ -136,6 +136,7 @@ pub fn attach(handle: *Handle, shortcuts: *c.GtkAccelGroup) void {
     c.g_object_set_data(@ptrCast(p.stack), "gossamer-shutter-handle", handle);
     if (view.header) |header| {
         const pin_button = gossamer_pins_button(p.pins);
+        c.g_object_set_data(@ptrCast(pin_button), "gossamer-shutter-handle", handle);
         c.gtk_header_bar_pack_start(@ptrCast(header), pin_button);
         c.gtk_widget_show(pin_button);
         p.pin_button = pin_button;

@@ -29,20 +29,25 @@ static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gb
     return NULL;
 }
 
-static gboolean print_rects(AtspiAccessible *node, const char *name) {
+static gboolean print_rects(AtspiAccessible *node, const char *name, const char *focus_rect) {
     gboolean found = FALSE;
     if (matches_visible(node, name, FALSE)) {
         g_autoptr(AtspiComponent) component = atspi_accessible_get_component_iface(node);
         g_autofree AtspiRect *r = component ? atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
         if (r && r->width > 0 && r->height > 0) {
-            printf("%d %d %d %d\n", r->x, r->y, r->width, r->height);
-            found = TRUE;
+            g_autofree char *box = g_strdup_printf("%d %d %d %d", r->x, r->y, r->width, r->height);
+            if (focus_rect) {
+                if (g_str_equal(focus_rect, box)) return atspi_component_grab_focus(component, NULL);
+            } else {
+                puts(box);
+                found = TRUE;
+            }
         }
     }
     int children = atspi_accessible_get_child_count(node, NULL);
     for (int i = 0; i < children; i++) {
         g_autoptr(AtspiAccessible) child = atspi_accessible_get_child_at_index(node, i, NULL);
-        if (child && print_rects(child, name)) found = TRUE;
+        if (child && print_rects(child, name, focus_rect)) found = TRUE;
     }
     return found;
 }
@@ -97,7 +102,7 @@ static gboolean query(AtspiAccessible *node, const char *operation) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4 || atspi_init() != 0) return 1;
+    if ((argc != 4 && !(argc == 5 && g_str_equal(argv[2], "focus-rect"))) || atspi_init() != 0) return 1;
     const guint64 pid = g_ascii_strtoull(argv[1], NULL, 10);
     g_autoptr(AtspiAccessible) desktop = atspi_get_desktop(0);
     if (!desktop || !pid) return 1;
@@ -105,7 +110,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < apps; i++) {
         g_autoptr(AtspiAccessible) app = atspi_accessible_get_child_at_index(desktop, i, NULL);
         if (!app || atspi_accessible_get_process_id(app, NULL) != pid) continue;
-        if (g_str_equal(argv[2], "rects")) return print_rects(app, argv[3]) ? 0 : 1;
+        if (g_str_equal(argv[2], "focus-rect") && argc == 5) return print_rects(app, argv[3], argv[4]) ? 0 : 1;
+        if (g_str_equal(argv[2], "rects")) return print_rects(app, argv[3], NULL) ? 0 : 1;
         g_autoptr(AtspiAccessible) node = find_visible(app, argv[3], g_str_equal(argv[2], "heading-font"));
         if (node) return query(node, argv[2]) ? 0 : 1;
     }
