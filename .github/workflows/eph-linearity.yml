@@ -15,6 +15,7 @@ on:
       - 'src/interface/ffi/**'
       - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
+      - 'scripts/tests/visible-control.c'
       - '.github/workflows/eph-linearity.yml'
   push:
     branches: [main, master]
@@ -26,6 +27,7 @@ on:
       - 'src/interface/ffi/**'
       - 'src/interface/abi/WindowStateMachine.idr'
       - 'scripts/check-eph-linearity.sh'
+      - 'scripts/tests/visible-control.c'
       - '.github/workflows/eph-linearity.yml'
 
 permissions:
@@ -69,7 +71,7 @@ jobs:
           version: '0.15.2'
 
       - name: Install GTK and isolated display prerequisites
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libunwind-dev xvfb xauth xdotool x11-utils wabt
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libunwind-dev xvfb xauth xdotool x11-utils wabt libatspi2.0-dev at-spi2-core dbus-x11
 
       - name: Install integrity-pinned Wasmtime C API
         run: |
@@ -103,4 +105,11 @@ jobs:
         run: |
           prefix="$RUNNER_TEMP/frame-session"
           xvfb-run -a -s "-screen 0 1600x1100x24" env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh layout \
+            "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"
+
+      - name: Exercise the controls on both panes of a merged project
+        timeout-minutes: 2
+        run: |
+          prefix="$RUNNER_TEMP/frame-session"
+          xvfb-run -a -s "-screen 0 1600x1100x24" dbus-run-session -- env GDK_BACKEND=x11 bash cli/launcher/tests/frame-check.sh controls \
             "$prefix/bin/gossamer-frame-session" "$prefix/share/gossamer/frame-session.wasm"

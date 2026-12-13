@@ -9,13 +9,16 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiAction, g_object_unref)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiText, g_object_unref)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(AtspiComponent, g_object_unref)
 
-static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gboolean heading) {
+static gboolean matches_visible(AtspiAccessible *node, const char *name, gboolean heading) {
     g_autofree char *label = atspi_accessible_get_name(node, NULL);
-    if (g_strcmp0(name, label) == 0 &&
-        (!heading || atspi_accessible_get_role(node, NULL) == ATSPI_ROLE_HEADING)) {
-        g_autoptr(AtspiStateSet) states = atspi_accessible_get_state_set(node);
-        if (states && atspi_state_set_contains(states, ATSPI_STATE_SHOWING)) return g_object_ref(node);
-    }
+    if (g_strcmp0(name, label) != 0 ||
+        (heading && atspi_accessible_get_role(node, NULL) != ATSPI_ROLE_HEADING)) return FALSE;
+    g_autoptr(AtspiStateSet) states = atspi_accessible_get_state_set(node);
+    return states && atspi_state_set_contains(states, ATSPI_STATE_SHOWING);
+}
+
+static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gboolean heading) {
+    if (matches_visible(node, name, heading)) return g_object_ref(node);
     int children = atspi_accessible_get_child_count(node, NULL);
     for (int i = 0; i < children; i++) {
         g_autoptr(AtspiAccessible) child = atspi_accessible_get_child_at_index(node, i, NULL);
@@ -24,6 +27,24 @@ static AtspiAccessible *find_visible(AtspiAccessible *node, const char *name, gb
         if (found) return found;
     }
     return NULL;
+}
+
+static gboolean print_rects(AtspiAccessible *node, const char *name) {
+    gboolean found = FALSE;
+    if (matches_visible(node, name, FALSE)) {
+        g_autoptr(AtspiComponent) component = atspi_accessible_get_component_iface(node);
+        g_autofree AtspiRect *r = component ? atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
+        if (r && r->width > 0 && r->height > 0) {
+            printf("%d %d %d %d\n", r->x, r->y, r->width, r->height);
+            found = TRUE;
+        }
+    }
+    int children = atspi_accessible_get_child_count(node, NULL);
+    for (int i = 0; i < children; i++) {
+        g_autoptr(AtspiAccessible) child = atspi_accessible_get_child_at_index(node, i, NULL);
+        if (child && print_rects(child, name)) found = TRUE;
+    }
+    return found;
 }
 
 static gboolean query(AtspiAccessible *node, const char *operation) {
@@ -84,6 +105,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < apps; i++) {
         g_autoptr(AtspiAccessible) app = atspi_accessible_get_child_at_index(desktop, i, NULL);
         if (!app || atspi_accessible_get_process_id(app, NULL) != pid) continue;
+        if (g_str_equal(argv[2], "rects")) return print_rects(app, argv[3]) ? 0 : 1;
         g_autoptr(AtspiAccessible) node = find_visible(app, argv[3], g_str_equal(argv[2], "heading-font"));
         if (node) return query(node, argv[2]) ? 0 : 1;
     }

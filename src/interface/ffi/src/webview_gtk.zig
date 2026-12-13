@@ -39,7 +39,8 @@ pub const WebviewState = struct {
     header: ?*c.GtkWidget = null,
     /// WebKitGTK web view widget
     webview: *c.GtkWidget,
-    /// Presentation choices owned by the decorated window's Transmute popover.
+    /// The Transmute control and choices retain this view as their target.
+    transmute_button: ?*c.GtkWidget = null,
     transmute_choices: ?[frame_modes.len]*c.GtkWidget = null,
     transmute_feedback: ?*c.GtkWidget = null,
     frame: ?*@import("frame_pair_gtk.zig").Frame = null,
@@ -601,6 +602,7 @@ fn addTransmuteControl(header: *c.GtkWidget, handle: *GossamerHandle) void {
     c.gtk_label_set_max_width_chars(@ptrCast(feedback), 32);
     c.gtk_widget_set_no_show_all(feedback, 1);
     c.gtk_container_add(@ptrCast(box), feedback);
+    handle.webview.transmute_button = button;
     handle.webview.transmute_feedback = feedback;
     handle.webview.transmute_choices = choices;
     c.gtk_container_add(@ptrCast(popover), box);
