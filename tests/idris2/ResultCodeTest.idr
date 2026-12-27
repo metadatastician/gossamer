@@ -95,6 +95,14 @@ tests =
   [ test "result-codes/definitions: all 12 codes are defined" $
       assertEq (length allResults) 12
 
+  , test "media preferences distinguish false, true and unavailable" $
+      allPass
+        [ assertEq (mediaPreferenceFromInt 0) (Just False)
+        , assertEq (mediaPreferenceFromInt 1) (Just True)
+        , assertEq (mediaPreferenceFromInt 0xffffffff) Nothing
+        , assertEq (mediaPreferenceFromInt 2) Nothing
+        ]
+
   , test "result-codes/definitions: all code integers are unique" $
       assertEq (uniqueCount (map resultToInt allResults)) 12
 
