@@ -56,9 +56,11 @@ fn liveRegion(handle: u64, politeness: ?[*:0]const u8, message: ?[*:0]const u8) 
     const mode = std.mem.span(politeness.?);
     inline for (.{ "polite", "assertive" }) |allowed| {
         if (std.mem.eql(u8, mode, allowed)) {
-            const prefix = "(() => {{" ++ ensure_region ++ "region.setAttribute('aria-live', '" ++ allowed ++ "');";
-            if (message) |text| return submit(handle, prefix ++ "region.textContent = {f};}})()", text);
-            return submit(handle, "(() => {{" ++ ensure_region ++ "region.setAttribute('aria-live', {f});}})()", politeness);
+            const prefix = "(() => {{" ++ ensure_region;
+            if (message) |text| {
+                return submit(handle, prefix ++ "region.setAttribute('aria-live', '" ++ allowed ++ "');region.textContent = {f};}})()", text);
+            }
+            return submit(handle, prefix ++ "region.setAttribute('aria-live', {f});}})()", politeness);
         }
     }
     main.setError("Expected polite or assertive");

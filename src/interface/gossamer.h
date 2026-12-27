@@ -435,7 +435,8 @@ int32_t gossamer_theme_system_detect(void);
 ///   message - The message to announce (UTF-8 null-terminated)
 ///   politeness - "polite" or "assertive" (controls interruption behavior)
 ///
-/// Returns GOSSAMER_OK on success, or an error code on failure.
+/// GOSSAMER_OK means submission succeeded. Speech depends on the client.
+/// Each announcement updates the live region's priority.
 GossamerResult gossamer_a11y_announce(GossamerHandle handle, const char* message, const char* politeness);
 
 /// Set the ARIA live region politeness mode.

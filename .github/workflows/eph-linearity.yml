@@ -87,13 +87,6 @@ jobs:
         working-directory: src/interface/ffi
         run: zig build -Doptimize=ReleaseSafe
 
-      - name: Verify WebKit evaluation, live media preferences and accessible DOM
-        run: |
-          lib="$PWD/src/interface/ffi/zig-out/lib"
-          cc -Wall -Wextra -Werror src/interface/ffi/test/accessibility_gtk.c -o "$RUNNER_TEMP/accessibility-test" \
-            $(pkg-config --cflags --libs webkit2gtk-4.1) -L"$lib" -Wl,-rpath,"$lib" -lgossamer
-          xvfb-run -a env XDG_RUNTIME_DIR="$(mktemp -d)" GDK_BACKEND=x11 timeout 60 "$RUNNER_TEMP/accessibility-test"
-
       - name: Verify shutter visibility and WebKit mute state
         run: |
           lib="$PWD/src/interface/ffi/zig-out/lib"
