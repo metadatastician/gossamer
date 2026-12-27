@@ -53,6 +53,8 @@ extern fn gossamer_create_ex(
 extern fn gossamer_load_html(handle_ptr: u64, html: [*:0]const u8) Result;
 extern fn gossamer_navigate(handle_ptr: u64, url: [*:0]const u8) Result;
 extern fn gossamer_eval(handle_ptr: u64, js: [*:0]const u8) Result;
+extern fn gossamer_theme_custom(handle_ptr: u64, css: [*:0]const u8) Result;
+extern fn gossamer_theme_dark(handle_ptr: u64) Result;
 extern fn gossamer_set_title(handle_ptr: u64, title: [*:0]const u8) Result;
 extern fn gossamer_resize(handle_ptr: u64, width: u32, height: u32) Result;
 extern fn gossamer_show(handle_ptr: u64) Result;
@@ -742,7 +744,7 @@ test "display: transmute gui -> tui -> gui -> cli -> gui round-trip" {
 }
 
 // Await an actual WebKit -> native call after each rendered transition.
-fn expectTransmuteReply(expected: []const u8) !void {
+fn expectWebKitReply(expected: []const u8) !void {
     const start = std.time.milliTimestamp();
     while (!capture.fired and std.time.milliTimestamp() - start < 10000) {
         _ = g_main_context_iteration(null, 0);
@@ -750,10 +752,47 @@ fn expectTransmuteReply(expected: []const u8) !void {
     }
     if (!capture.fired) {
         std.debug.print("Timed out waiting for WebKit IPC {s}\n", .{expected});
-        return error.MissingTransmuteReply;
+        return error.MissingWebKitReply;
     }
     try testing.expectEqualStrings(expected, capture.buf[0..capture.len]);
     capture = .{};
+}
+
+test "display: a long custom theme renders completely and a built-in theme replaces it" {
+    if (!uses_gtk or !displayAvailable()) return error.SkipZigTest;
+    capture = .{};
+    const handle = gossamer_create("Theme replacement", 400, 300, 1, 1, 0) orelse return error.WindowCreateFailed;
+    const ptr = handleToU64(handle);
+    defer gossamer_destroy(ptr);
+    const channel = gossamer_channel_open(ptr);
+    try testing.expect(channel != 0);
+    defer gossamer_channel_close(channel);
+    try testing.expectEqual(Result.ok, gossamer_channel_bind(channel, "observe", &echoCaptureCallback, null));
+    try testing.expectEqual(Result.ok, gossamer_load_html(ptr,
+        \\<!doctype html><html><body>Theme test<script>
+        \\function observeTheme() {
+        \\  const styles = document.querySelectorAll('style#gossamer-theme');
+        \\  const color = getComputedStyle(document.body).backgroundColor;
+        \\  window.__gossamer_invoke('observe', {count: styles.length, color});
+        \\}
+        \\function ready() {
+        \\  if (window.__gossamer_invoke) window.__gossamer_invoke('observe', {ready: true});
+        \\  else setTimeout(ready, 10);
+        \\}
+        \\window.addEventListener('load', ready);
+        \\</script></body></html>
+    ));
+    try expectWebKitReply("{\"ready\":true}");
+
+    const css = "/* Quotes ' \" and a backslash \\ \r\n" ++ ("x" ** 70000) ++ " */\nbody { background-color: #123456; }";
+    try testing.expectEqual(Result.ok, gossamer_theme_custom(ptr, css));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr, "observeTheme()"));
+    try expectWebKitReply("{\"count\":1,\"color\":\"rgb(18, 52, 86)\"}");
+
+    try testing.expectEqual(Result.invalid_param, gossamer_theme_custom(ptr, "\xff"));
+    try testing.expectEqual(Result.ok, gossamer_theme_dark(ptr));
+    try testing.expectEqual(Result.ok, gossamer_eval(ptr, "observeTheme()"));
+    try expectWebKitReply("{\"count\":1,\"color\":\"rgb(26, 26, 46)\"}");
 }
 
 test "display: Transmute restores a live GUI button after each text mode" {
@@ -781,7 +820,7 @@ test "display: Transmute restores a live GUI button after each text mode" {
         \\</script></body></html>
     ;
     try testing.expectEqual(Result.ok, gossamer_load_html(ptr, html));
-    try expectTransmuteReply("{\"clicks\":1}");
+    try expectWebKitReply("{\"clicks\":1}");
 
     for ([_]c_int{ 1, 2 }, [_][]const u8{ "{\"clicks\":2}", "{\"clicks\":3}" }) |mode, reply| {
         try testing.expectEqual(Result.ok, gossamer_transmute(ptr, mode));
@@ -789,13 +828,13 @@ test "display: Transmute restores a live GUI button after each text mode" {
             \\window.__gossamer_invoke('observe', {textVisible:
             \\    !button.getClientRects().length && !!document.querySelector('pre').getClientRects().length});
         ));
-        try expectTransmuteReply("{\"textVisible\":true}");
+        try expectWebKitReply("{\"textVisible\":true}");
         try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
         try testing.expectEqual(Result.ok, gossamer_eval(ptr,
             \\if (getComputedStyle(document.body).display === 'flex' && !document.querySelector('pre'))
             \\    document.querySelector('button').click();
         ));
-        try expectTransmuteReply(reply);
+        try expectWebKitReply(reply);
     }
 
     // A page can opt into a live TUI after an earlier generated-text round trip.
@@ -814,13 +853,13 @@ test "display: Transmute restores a live GUI button after each text mode" {
         \\    && document.activeElement === document.body && button.getClientRects().length)
         \\    document.querySelector('button').click();
     ));
-    try expectTransmuteReply("{\"clicks\":4}");
+    try expectWebKitReply("{\"clicks\":4}");
     try testing.expectEqual(Result.ok, gossamer_transmute(ptr, 0));
     try testing.expectEqual(Result.ok, gossamer_eval(ptr,
         \\window.__gossamer_invoke('observe', {restored: sheet.media === 'not all'
         \\    && document.body.tabIndex === 7 && document.activeElement === button, clicks});
     ));
-    try expectTransmuteReply("{\"restored\":true,\"clicks\":4}");
+    try expectWebKitReply("{\"restored\":true,\"clicks\":4}");
 }
 
 test "display: illegal transmute rejected on a real window" {
