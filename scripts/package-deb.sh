@@ -34,12 +34,7 @@ install -m 0644 cli/launcher/zig-out/share/gossamer/cli.wasm \
 install -m 0644 generated/abi/gossamer.h \
   "$stage/usr/include/gossamer/gossamer.h"
 
-# Install the config and entry page for the self-contained HTML examples.
-for config in examples/*/gossamer.conf.json; do
-  project="${config%/*}"
-  [[ -f "$project/index.html" ]] || continue
-  install -Dm0644 -t "$stage/usr/share/gossamer/$project" "$config" "$project/index.html"
-done
+sh scripts/install-desktop-examples.sh "$stage/usr/share/gossamer/examples"
 
 mkdir -p "$output_dir"
 version="$(sed -n 's/^Version: //p' "$stage/DEBIAN/control")"

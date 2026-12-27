@@ -161,6 +161,9 @@ Full-featured framework ready for production use.
 * [ ] Application bundler (single binary with embedded assets)
 * [ ] WASM build target for web fallback
 * [ ] Multi-window support (multiple WebviewHandle instances)
+** GTK/X11 preview: link:QUICKSTART-USER.adoc#_open_the_two_window_workbench[launch two configured pages],
+   each with its own live view and IPC channel. Clip, merge, split and close in either order.
+** Remaining work includes larger window sets and equivalent platform support.
 * [ ] DevTools integration (debug inspector toggle)
 * [ ] Accessibility (ARIA, screen reader passthrough)
 * [ ] Theme system (light/dark/custom CSS injection)

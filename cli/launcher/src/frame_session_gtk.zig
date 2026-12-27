@@ -180,7 +180,7 @@ fn openChannel(data: ?*anyopaque, _: ?*wasm.wasmtime_caller_t, args: [*c]const w
     if (slot.channel == 0) return trap("IPC channel acquisition failed");
     slot.channel_opened = true;
     if (host.project) |project| {
-        project.configureView(slot.view, slot.channel) catch return trap("project WebKit load failed");
+        project.configureView(slot.slot_id, slot.view, slot.channel) catch return trap("project WebKit load failed");
     } else {
         if (gossamer_channel_bind_async(slot.channel, "frame_ping", &ping, slot) != 0)
             return trap("IPC channel binding failed");
