@@ -732,6 +732,46 @@ pub export fn gossamer_eval(handle_ptr: u64, js: [*:0]const u8) Result {
     return .ok;
 }
 
+/// JSON is borrowed for this call. The caller keeps context alive until delivery.
+pub const EvalJsonFn = *const fn (result: Result, json: ?[*:0]const u8, context: ?*anyopaque) callconv(.c) void;
+
+/// Asynchronous companion to gossamer_eval. No callback for rejected requests.
+pub export fn gossamer_eval_json(handle_ptr: u64, js: ?[*:0]const u8, callback: ?EvalJsonFn, context: ?*anyopaque) Result {
+    clearError();
+    const handle = ptrFromU64(handle_ptr) orelse {
+        setError("Null webview handle");
+        return .null_pointer;
+    };
+    if (requireOpen(handle)) |err| return err;
+    if (js == null or callback == null) {
+        setError("Expected JavaScript and a result callback");
+        return .null_pointer;
+    }
+    if (!std.unicode.utf8ValidateSlice(std.mem.span(js.?))) {
+        setError("Expected UTF-8 JavaScript");
+        return .invalid_param;
+    }
+    if (comptime @hasDecl(platform, "evalJson")) {
+        return platform.evalJson(&handle.webview, js.?, callback.?, context);
+    }
+    setError("JavaScript results are unavailable on this backend");
+    return .webview_unavailable;
+}
+
+pub fn mediaPreference(handle_ptr: u64, mask: u8) c_int {
+    clearError();
+    const handle = ptrFromU64(handle_ptr) orelse {
+        setError("Null webview handle");
+        return -1;
+    };
+    if (requireOpen(handle) != null) return -1;
+    if (comptime @hasDecl(platform, "mediaPreferences")) {
+        if (platform.mediaPreferences(&handle.webview)) |bits| return @intFromBool(bits & mask != 0);
+    }
+    setError("Media preferences are pending or unavailable on this backend");
+    return -1;
+}
+
 /// Set the window title.
 ///
 /// Matches: Gossamer.ABI.Foreign.prim__setTitle
