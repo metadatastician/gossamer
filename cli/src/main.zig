@@ -95,6 +95,8 @@ const Config = struct {
     version: []const u8 = "0.1.0",
     identifier: []const u8 = "com.example.app",
     frontend_dist: []const u8 = "../public",
+    entry: []const u8 = "index.html",
+    confine_entry: bool = false,
     dev_url: []const u8 = "http://localhost:4040/",
     before_dev_command: ?[]const u8 = null,
     before_build_command: ?[]const u8 = null,
@@ -520,45 +522,178 @@ fn openDesktopWindow(allocator: std.mem.Allocator, config: Config, title: [*:0]c
     return .{ .handle = handle, .channel = channel };
 }
 
-/// Project input for the restricted Ephapax host. Each view and its IPC
-/// channel are acquired separately by the guest.
+/// An explicit pair has two independent sets of window defaults. The
+/// frontend root and permissions belong to the project, never to a slot.
+const WindowSpec = struct {
+    title: ?[]const u8 = null,
+    url: []const u8 = "/",
+    width: u32 = 800,
+    height: u32 = 600,
+    minWidth: ?u32 = null,
+    minHeight: ?u32 = null,
+    maxWidth: ?u32 = null,
+    maxHeight: ?u32 = null,
+    resizable: bool = true,
+    decorations: bool = true,
+    fullscreen: bool = false,
+    visible: bool = true,
+
+    fn config(spec: WindowSpec, shared: Config) !Config {
+        var result = shared;
+        result.title = spec.title orelse shared.product_name;
+        if (std.mem.indexOfScalar(u8, result.title, 0) != null) return error.InvalidWindowTitle;
+        result.width = spec.width;
+        result.height = spec.height;
+        result.min_width = spec.minWidth;
+        result.min_height = spec.minHeight;
+        result.max_width = spec.maxWidth;
+        result.max_height = spec.maxHeight;
+        result.resizable = spec.resizable;
+        result.decorations = spec.decorations;
+        result.fullscreen = spec.fullscreen;
+        result.visible = spec.visible;
+        if (spec.width < 100 or spec.height < 100 or
+            spec.width > std.math.maxInt(c_int) or spec.height > std.math.maxInt(c_int))
+            return error.InvalidWindowSize;
+        if ((spec.minWidth orelse 0) > (spec.maxWidth orelse std.math.maxInt(c_int)) or
+            (spec.minHeight orelse 0) > (spec.maxHeight orelse std.math.maxInt(c_int)) or
+            (spec.maxWidth orelse 0) > std.math.maxInt(c_int) or
+            (spec.maxHeight orelse 0) > std.math.maxInt(c_int))
+            return error.InvalidWindowLimits;
+        result.entry = if (std.mem.eql(u8, spec.url, "/")) "index.html" else spec.url;
+        result.confine_entry = true;
+        return result;
+    }
+};
+
+fn launchWindows(comptime count: usize, arena: std.mem.Allocator, data: []const u8) ![count]Config {
+    const Manifest = struct {
+        productName: []const u8 = "Gossamer App",
+        mode: ?[]const u8 = null,
+        build: struct { frontendDist: []const u8 = "../public" } = .{},
+        app: struct {
+            mode: ?[]const u8 = null,
+            windows: []const std.json.Value = &.{},
+            security: struct {
+                csp: ?[]const u8 = null,
+                capabilities: []const std.json.Value = &.{},
+            } = .{},
+        } = .{},
+    };
+    const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true };
+    const manifest = try std.json.parseFromSliceLeaky(Manifest, arena, data, options);
+    const windows = manifest.app.windows;
+    // Existing single-page projects open two copies with the original B suffix.
+    if (windows.len < 2) {
+        const first = parseConfig(data);
+        if (count == 1) return .{first};
+        var second = first;
+        second.title = try std.fmt.allocPrint(arena, "{s} · B", .{first.title});
+        return .{ first, second };
+    }
+    if (count == 2 and windows.len != 2) return error.ExpectedTwoProjectWindows;
+    if (std.mem.indexOfScalar(u8, manifest.build.frontendDist, 0) != null)
+        return error.InvalidFrontendDist;
+    if (manifest.app.security.csp) |csp| {
+        if (std.mem.indexOfScalar(u8, csp, 0) != null) return error.InvalidContentSecurityPolicy;
+    }
+
+    var shared = Config{
+        .product_name = manifest.productName,
+        .frontend_dist = manifest.build.frontendDist,
+        .mode = parseAppMode(manifest.app.mode orelse manifest.mode) orelse .gui,
+        .csp = manifest.app.security.csp,
+    };
+    for (manifest.app.security.capabilities) |cap| {
+        if (cap == .string and std.mem.eql(u8, cap.string, "shell")) shared.allow_shell = true;
+    }
+    var configs: [count]Config = undefined;
+    for (&configs, 0..) |*dest, i| {
+        const window = try std.json.parseFromValueLeaky(WindowSpec, arena, windows[i], options);
+        dest.* = try window.config(shared);
+    }
+    return configs;
+}
+
 pub const PairProject = struct {
-    allocator: std.mem.Allocator,
-    config_data: []const u8,
-    config: Config,
-    html: [:0]const u8,
+    arena: std.heap.ArenaAllocator,
+    configs: [2]Config,
+    pages: [2][:0]const u8,
 
     pub fn read(allocator: std.mem.Allocator) !PairProject {
-        const data = try readProjectConfig(allocator);
-        errdefer allocator.free(data);
-        const config = parseConfig(data);
-        if (!modeSupportsWindow(config.mode) or !config.visible or !config.decorations or config.fullscreen)
-            return error.FramePairRequiresVisibleDecoratedWindows;
-        const html = try readFrontend(allocator, config);
-        if (config.mode == .panel_host) announcePanelHostMode();
-        return .{ .allocator = allocator, .config_data = data, .config = config, .html = html };
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const alloc = arena.allocator();
+        const data = try readProjectConfig(alloc);
+        const configs = try launchWindows(2, alloc, data);
+        // Resolve both pages before the Ephapax guest acquires its first view.
+        var pages: [2][:0]const u8 = undefined;
+        for (configs, 0..) |config, i| {
+            if (!modeSupportsWindow(config.mode) or !config.visible or !config.decorations or config.fullscreen)
+                return error.FramePairRequiresVisibleDecoratedWindows;
+            pages[i] = if (i == 1 and std.mem.eql(u8, config.entry, configs[0].entry))
+                pages[0]
+            else
+                try readFrontend(alloc, config);
+        }
+        if (configs[0].mode == .panel_host) announcePanelHostMode();
+        return .{ .arena = arena, .configs = configs, .pages = pages };
     }
 
     pub fn deinit(project: PairProject) void {
-        project.allocator.free(project.html);
-        project.allocator.free(project.config_data);
+        project.arena.deinit();
+    }
+
+    fn index(slot: i32) !usize {
+        return switch (slot) {
+            1 => 0,
+            2 => 1,
+            else => error.InvalidFrameSlot,
+        };
     }
 
     pub fn createView(project: PairProject, slot: i32) !u64 {
-        const title = try std.fmt.allocPrintSentinel(project.allocator, "{s}{s}", .{ project.config.title, if (slot == 1) "" else " · B" }, 0);
-        defer project.allocator.free(title);
-        return createDesktopView(project.config, title);
+        const config = project.configs[try index(slot)];
+        const allocator = project.arena.child_allocator;
+        const title = try allocator.dupeZ(u8, config.title);
+        defer allocator.free(title);
+        return createDesktopView(config, title);
     }
 
-    pub fn configureView(project: PairProject, handle: u64, channel: u64) !void {
-        bindDesktopChannel(channel, handle, project.config);
-        try loadDesktopView(project.allocator, project.config, handle, project.html);
+    pub fn configureView(project: PairProject, slot: i32, handle: u64, channel: u64) !void {
+        const i = try index(slot);
+        bindDesktopChannel(channel, handle, project.configs[i]);
+        try loadDesktopView(project.arena.child_allocator, project.configs[i], handle, project.pages[i]);
     }
 };
 
 fn readFrontend(allocator: std.mem.Allocator, config: Config) ![:0]const u8 {
-    var path_buf: [4096]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/index.html", .{config.frontend_dist});
+    const entry = config.entry;
+    if (entry.len == 0 or fs.path.isAbsolute(entry) or
+        std.mem.indexOfAny(u8, entry, "\\:\x00") != null or !std.mem.endsWith(u8, entry, ".html"))
+        return error.InvalidWindowEntry;
+    var parts = std.mem.splitScalar(u8, entry, '/');
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, "..")) return error.InvalidWindowEntry;
+    }
+    const path = try fs.path.join(allocator, &.{ config.frontend_dist, entry });
+    defer allocator.free(path);
+    if (config.confine_entry) {
+        const root = try fs.cwd().realpathAlloc(allocator, config.frontend_dist);
+        defer allocator.free(root);
+        const resolved = try fs.cwd().realpathAlloc(allocator, path);
+        defer allocator.free(resolved);
+        const relative = try fs.path.relative(allocator, root, resolved);
+        defer allocator.free(relative);
+        if (fs.path.isAbsolute(relative) or std.mem.eql(u8, relative, "..") or
+            std.mem.startsWith(u8, relative, ".." ++ fs.path.sep_str))
+            return error.InvalidWindowEntry;
+        return readPage(allocator, resolved);
+    }
+    return readPage(allocator, path);
+}
+
+fn readPage(allocator: std.mem.Allocator, path: []const u8) ![:0]const u8 {
     return fs.cwd().readFileAllocOptions(allocator, path, 1024 * 1024, null, .of(u8), 0) catch |e| {
         err("  \x1b[31m✗\x1b[0m Cannot read {s}\n", .{path});
         return if (e == error.FileNotFound) error.DistNotFound else e;
@@ -589,7 +724,7 @@ fn cmdRun(allocator: std.mem.Allocator, config: Config) !void {
 
     const first = try openDesktopWindow(allocator, config, title_z, html_z);
     defer if (first.channel != 0) gossamer_channel_close(first.channel);
-    out("  \x1b[32m✓\x1b[0m Loaded {s}/index.html\n\n", .{config.frontend_dist});
+    out("  \x1b[32m✓\x1b[0m Loaded {s}/{s}\n\n", .{ config.frontend_dist, config.entry });
     gossamer_run(first.handle);
 }
 
@@ -783,7 +918,10 @@ fn readProjectConfig(allocator: std.mem.Allocator) ![]u8 {
 pub fn runProject(allocator: std.mem.Allocator) !void {
     const config_data = try readProjectConfig(allocator);
     defer allocator.free(config_data);
-    try cmdRun(allocator, parseConfig(config_data));
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const configs = try launchWindows(1, arena.allocator(), config_data);
+    try cmdRun(allocator, configs[0]);
 }
 
 pub fn main() !void {

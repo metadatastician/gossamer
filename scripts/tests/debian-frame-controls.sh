@@ -17,6 +17,8 @@ display() {
     runuser -u tester -- env HOME=/home/tester GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge \
         xvfb-run -a -s '-screen 0 1600x1100x24' dbus-run-session -- bash "$@"
 }
+cd /usr/share/gossamer/examples/workbench
+display /src/cli/launcher/tests/frame-check.sh workbench /usr/bin/gossamer
 cd /src/tests/fixtures/frame-project
 display /src/cli/launcher/tests/frame-check.sh package /usr/bin/gossamer
 display /src/cli/launcher/tests/independent-frames.sh /usr/bin/gossamer --adjust-moves

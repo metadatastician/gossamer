@@ -92,6 +92,8 @@ for executable in gossamer-launcher gossamer-desktop gossamer-frame-session; do
 done
 install -Dm644 -t %{buildroot}%{_datadir}/gossamer cli/launcher/zig-out/share/gossamer/*.wasm
 
+sh scripts/install-desktop-examples.sh "%{buildroot}%{_datadir}/gossamer/examples"
+
 # Install the public C header.
 install -Dm644 generated/abi/gossamer.h \
     %{buildroot}%{_includedir}/gossamer/gossamer.h
@@ -99,6 +101,7 @@ install -Dm644 generated/abi/gossamer.h \
 %files
 %{_bindir}/gossamer-lint
 %{_datadir}/gossamer/lint/
+%{_datadir}/gossamer/examples/
 %{_datadir}/applications/gossamer-lint.desktop
 %license LICENSE
 %doc README.md

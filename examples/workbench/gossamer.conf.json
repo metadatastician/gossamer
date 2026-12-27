@@ -1,0 +1,31 @@
+{
+  "productName": "Gossamer Workbench",
+  "version": "1.0.0-alpha.1",
+  "identifier": "dev.gossamer.examples.workbench",
+  "build": {
+    "frontendDist": ".."
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "hello",
+        "title": "Workbench - Hello",
+        "url": "hello/index.html",
+        "width": 520,
+        "height": 360
+      },
+      {
+        "label": "controls",
+        "title": "Workbench - Controls",
+        "url": "window-controls/index.html",
+        "width": 760,
+        "height": 620,
+        "minWidth": 440,
+        "minHeight": 340
+      }
+    ],
+    "security": {
+      "capabilities": []
+    }
+  }
+}
