@@ -566,7 +566,7 @@ const WindowSpec = struct {
     }
 };
 
-fn launchWindows(arena: std.mem.Allocator, data: []const u8) ![2]Config {
+fn launchWindows(comptime count: usize, arena: std.mem.Allocator, data: []const u8) ![count]Config {
     const Manifest = struct {
         productName: []const u8 = "Gossamer App",
         mode: ?[]const u8 = null,
@@ -586,11 +586,17 @@ fn launchWindows(arena: std.mem.Allocator, data: []const u8) ![2]Config {
     // Existing single-page projects open two copies with the original B suffix.
     if (windows.len < 2) {
         const first = parseConfig(data);
+        if (count == 1) return .{first};
         var second = first;
         second.title = try std.fmt.allocPrint(arena, "{s} · B", .{first.title});
         return .{ first, second };
     }
-    if (windows.len != 2) return error.ExpectedTwoProjectWindows;
+    if (count == 2 and windows.len != 2) return error.ExpectedTwoProjectWindows;
+    if (std.mem.indexOfScalar(u8, manifest.build.frontendDist, 0) != null)
+        return error.InvalidFrontendDist;
+    if (manifest.app.security.csp) |csp| {
+        if (std.mem.indexOfScalar(u8, csp, 0) != null) return error.InvalidContentSecurityPolicy;
+    }
 
     var shared = Config{
         .product_name = manifest.productName,
@@ -601,9 +607,9 @@ fn launchWindows(arena: std.mem.Allocator, data: []const u8) ![2]Config {
     for (manifest.app.security.capabilities) |cap| {
         if (cap == .string and std.mem.eql(u8, cap.string, "shell")) shared.allow_shell = true;
     }
-    var configs: [2]Config = undefined;
-    for (&configs, windows) |*dest, value| {
-        const window = try std.json.parseFromValueLeaky(WindowSpec, arena, value, options);
+    var configs: [count]Config = undefined;
+    for (&configs, 0..) |*dest, i| {
+        const window = try std.json.parseFromValueLeaky(WindowSpec, arena, windows[i], options);
         dest.* = try window.config(shared);
     }
     return configs;
@@ -619,7 +625,7 @@ pub const PairProject = struct {
         errdefer arena.deinit();
         const alloc = arena.allocator();
         const data = try readProjectConfig(alloc);
-        const configs = try launchWindows(alloc, data);
+        const configs = try launchWindows(2, alloc, data);
         // Resolve both pages before the Ephapax guest acquires its first view.
         var pages: [2][:0]const u8 = undefined;
         for (configs, 0..) |config, i| {
@@ -914,7 +920,7 @@ pub fn runProject(allocator: std.mem.Allocator) !void {
     defer allocator.free(config_data);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const configs = try launchWindows(arena.allocator(), config_data);
+    const configs = try launchWindows(1, arena.allocator(), config_data);
     try cmdRun(allocator, configs[0]);
 }
 

@@ -127,8 +127,26 @@ controls_title() {
 }
 
 workbench() {
-    local a b first second edge=right aw ah bw bh survivor
+    local a b first second edge=right aw ah bw bh survivor launcher entry windows_json
     pattern='^Workbench - '
+    # The native and Wasm-backed single-window commands must use page one.
+    for launcher in native wasm; do
+        if [[ $launcher == wasm ]]; then
+            start /usr/share/gossamer/cli.wasm run
+        else
+            start run
+        fi
+        expect named Hello >/dev/null
+        a=$(named Hello)
+        expect "$work/visible" "$child" click 'Read window mode'
+        expect hello_reply
+        [[ $(windows | wc -l) == 1 ]]
+        "$work/close" "$a"
+        timeout 20 tail --pid="$child" -f /dev/null
+        finish 0
+        echo "PASS workbench $launcher single-window launch, reply and close"
+    done
+
     for survivor in hello controls; do
         start run --pair
         expect both
@@ -169,6 +187,7 @@ workbench() {
             expect hello_reply
             "$work/close" "$a"
         fi
+        timeout 20 tail --pid="$child" -f /dev/null
         finish 0
         echo "PASS workbench, distinct sizes, clip, merge, split, $survivor survives and closes"
     done
@@ -184,7 +203,12 @@ workbench() {
         if timeout 8 "$host" run --pair 2>"$trace"; then return 1; fi
         grep -Eq 'cannot load current project: (InvalidWindowEntry|FileNotFound)' "$trace"
     done
-    echo 'PASS workbench rejects missing and out-of-root pages'
+    for windows_json in '[{},{"visible":false}]' '[{},{},{}]' '[{},{"minWidth":500,"maxWidth":400}]'; do
+        printf '{"build":{"frontendDist":"."},"app":{"windows":%s}}\n' "$windows_json" > gossamer.conf.json
+        if timeout 8 "$host" run --pair 2>"$trace"; then return 1; fi
+        grep -Eq 'cannot load current project: (FramePairRequiresVisibleDecoratedWindows|ExpectedTwoProjectWindows|InvalidWindowLimits)' "$trace"
+    done
+    echo 'PASS workbench rejects missing or out-of-root pages, hidden frames, extra slots and inconsistent limits'
 }
 
 layout() {
