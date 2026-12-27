@@ -563,11 +563,12 @@ pub fn eval(state: *WebviewState, js: [*:0]const u8) PlatformError!void {
     const wv = state.webview orelse return PlatformError.OperationFailed;
     const vtbl = wv2Vtbl(wv);
 
-    var js_buf: [65536]u16 = undefined;
-    const js_w = utf8ToUtf16(js, &js_buf) orelse
+    const allocator = std.heap.c_allocator;
+    const js_w = std.unicode.utf8ToUtf16LeAllocZ(allocator, std.mem.span(js)) catch
         return PlatformError.OperationFailed;
+    defer allocator.free(js_w);
 
-    const hr = vtbl.ExecuteScript(wv, js_w, null);
+    const hr = vtbl.ExecuteScript(wv, js_w.ptr, null);
     if (hr != S_OK) return PlatformError.OperationFailed;
 }
 
