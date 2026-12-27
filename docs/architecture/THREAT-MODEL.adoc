@@ -130,7 +130,7 @@ Brief description of gossamer and its architecture.
 
 ## Mitigations in Place
 
-- **SLSA Provenance**: Build attestations via slsa-github-generator
+- **SLSA Provenance**: GitHub artifact attestations for verified package checksums on version tags
 - **Secret Scanning**: TruffleHog + secret-scanner workflow on every push
 - **Static Analysis**: CodeQL on supported languages
 - **Supply Chain**: OpenSSF Scorecard (scorecard.yml + scorecard-enforcer.yml)

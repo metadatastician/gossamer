@@ -1,124 +1,130 @@
 # SPDX-License-Identifier: MPL-2.0
 # This workflow is managed by gh actions-lock.
-# This workflow is managed by gh actions-lock.
-# Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
-#
-# Release workflow — triggered by version tags (v*).
-# Builds artifacts, generates changelog via git-cliff, creates a GitHub Release,
-# and produces SLSA provenance attestations.
-name: Release
+# Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath)
+# ci-cd.yml calls this only after the package and acceptance jobs succeed.
+name: Stage verified Gossamer release
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      artifact-ids:
+        required: true
+        type: string
+      subjects:
+        required: true
+        type: string
+
 permissions:
-  actions: read
   contents: read
+  actions: read
+
 jobs:
-  build:
-    name: Build Artifacts
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7.0.1
-
-      - name: Build
-        run: |
-          echo "Build your artifacts here"
-          # TODO: Replace with your build commands
-          # Examples:
-          #   cargo build --release
-          #   zig build -Doptimize=ReleaseFast
-          #   gleam build
-          #   mix release
-
-      # TODO: Upload build artifacts if needed
-      # - uses: actions/upload-artifact (SHA-pinned when re-enabled)
-      #   with:
-      #     name: release-artifacts
-      #     path: target/release/
-
   changelog:
-    name: Generate Changelog
+    name: Generate release notes
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    outputs:
-      changelog: ${{ steps.cliff.outputs.content }}
-      version: ${{ steps.version.outputs.version }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - name: Extract version from tag
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - name: Install git-cliff
+          persist-credentials: false
+      - name: Build changelog with verified git-cliff
         run: |
-          curl -sSfL https://github.com/orhun/git-cliff/releases/latest/download/git-cliff-$(uname -m)-unknown-linux-gnu.tar.gz \
-            | tar -xz --strip-components=1 -C /usr/local/bin/ git-cliff-*/git-cliff
-      - name: Generate changelog for this release
-        id: cliff
-        run: |
-          # Generate changelog for the current tag only
-          CHANGELOG=$(git cliff --latest --strip header)
-          # Write to output using delimiter to handle multiline
-          {
-            echo "content<<CLIFF_EOF"
-            echo "$CHANGELOG"
-            echo "CLIFF_EOF"
-          } >> "$GITHUB_OUTPUT"
-      - name: Update full CHANGELOG.md
-        run: |
-          git cliff --output CHANGELOG.md
-      - name: Upload updated CHANGELOG.md
-        uses: actions/upload-artifact@v7.0.2
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cliff.tar.gz" \
+            https://github.com/orhun/git-cliff/releases/download/v2.14.2/git-cliff-2.14.2-x86_64-unknown-linux-gnu.tar.gz
+          echo "24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4  $RUNNER_TEMP/cliff.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cliff.tar.gz" --strip-components=1 -C "$RUNNER_TEMP" git-cliff-2.14.2/git-cliff
+          range=--unreleased
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then range=--current; fi
+          "$RUNNER_TEMP/git-cliff" "$range" --strip header > release-notes.md
+          "$RUNNER_TEMP/git-cliff" --output CHANGELOG.md
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: changelog
-          path: CHANGELOG.md
-          retention-days: 5
-  release:
-    name: Create GitHub Release
-    needs: [build, changelog]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7.0.1
+          path: |
+            CHANGELOG.md
+            release-notes.md
+          if-no-files-found: error
 
-      # TODO: Download build artifacts if uploading to the release
-      # - uses: actions/download-artifact (SHA-pinned when re-enabled)
-      #   with:
-      #     name: release-artifacts
-      #     path: artifacts/
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.1.0
-        with:
-          body: ${{ needs.changelog.outputs.changelog }}
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
-          generate_release_notes: false
-          # TODO: Add artifact files to the release
-          # files: |
-          #   artifacts/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   provenance:
-    name: SLSA Provenance
-    needs: [build]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: Attest the four verified package digests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      actions: read
+      contents: read
       id-token: write
+      attestations: write
+    steps:
+      - name: Restore the verified checksum manifest
+        env:
+          SUBJECTS: ${{ inputs.subjects }}
+        run: printf '%s' "${SUBJECTS:?}" | base64 -d > SHA256SUMS
+      - uses: actions/attest@v4.2.2
+        id: attest
+        with:
+          subject-checksums: SHA256SUMS
+      - name: Save the signed attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: install -m 0644 "$BUNDLE" gossamer.sigstore.json
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gossamer-provenance
+          path: gossamer.sigstore.json
+          if-no-files-found: error
+
+  draft:
+    name: Stage the verified packages for release review
+    needs: [changelog, provenance]
+    if: >-
+      !cancelled() && needs.changelog.result == 'success' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && needs.provenance.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.provenance.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
       contents: write
-    # SLSA generator must run in a separate, isolated workflow
-    # See: https://slsa.dev/spec/v1.0/requirements#build-l3
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
-    with:
-      base64-subjects: ""
-      # TODO: Replace with actual artifact hashes
-      # Generate with: sha256sum artifact | base64 -w0
-      # base64-subjects: "${{ needs.build.outputs.hashes }}"
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ inputs.artifact-ids }}
+          merge-multiple: true
+          path: packages
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: changelog
+          path: notes
+      - uses: actions/download-artifact@v8.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: gossamer-provenance
+          path: provenance
+      - name: Verify every attachment and create a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SUBJECTS: ${{ inputs.subjects }}
+        run: |
+          printf '%s' "${SUBJECTS:?}" | base64 -d > SHA256SUMS
+          (cd packages && sha256sum --strict -c ../SHA256SUMS)
+          assets=(SHA256SUMS)
+          while read -r digest name; do
+            assets+=("packages/$name")
+          done < SHA256SUMS
+          test "${#assets[@]}" -eq 5
+          flags=(--draft --target "$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "$TAG"
+            test -s provenance/gossamer.sigstore.json
+            assets+=(provenance/gossamer.sigstore.json)
+            flags+=(--verify-tag)
+          fi
+          if [[ "$TAG" == *-* || "$GITHUB_REF_TYPE" != tag ]]; then flags+=(--prerelease); fi
+          printf '\nBuilt from %s by %s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> notes/release-notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+            --title "Gossamer $TAG" --notes-file notes/release-notes.md "${assets[@]}"
