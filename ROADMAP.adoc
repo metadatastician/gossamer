@@ -166,6 +166,14 @@ Full-featured framework ready for production use.
 ** Remaining work includes larger window sets and equivalent platform support.
 * [ ] DevTools integration (debug inspector toggle)
 * [ ] Accessibility (ARIA, screen reader passthrough)
+** WebKitGTK uses a per-document cache for reduced motion and high contrast.
+   The C getters return -1 until a reading is available. Idris callers receive
+   `Nothing` in that case. The Quick Tests job runs
+   link:src/interface/ffi/test/accessibility_gtk.c[the WebKit control] for
+   preference changes, focus, live regions and cancellation on close.
+** Still needed for release are native preference controls on the other
+   backends and screen reader checks for spoken announcements and interruptions.
+   The GTK lifecycle gate separately covers assistive client reconnection.
 * [ ] Theme system (light/dark/custom CSS injection)
 * [ ] Benchmarks vs. Tauri, Electron, Neutralinojs
 * [ ] arXiv submission of formal verification paper

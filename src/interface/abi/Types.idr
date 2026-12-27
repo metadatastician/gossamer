@@ -116,6 +116,14 @@ resultFromInt 10 = Just CapabilityDenied
 resultFromInt 11 = Just GuardLocked
 resultFromInt _ = Nothing
 
+||| The C media getters use -1 when the reading is pending or unavailable.
+||| Only exact 0 and 1 carry a preference. The raw FFI uses 32-bit words.
+public export
+mediaPreferenceFromInt : Bits32 -> Maybe Bool
+mediaPreferenceFromInt 0 = Just False
+mediaPreferenceFromInt 1 = Just True
+mediaPreferenceFromInt _ = Nothing
+
 ||| Results have decidable equality via Eq.
 ||| A full DecEq instance is omitted because Idris2 requires per-pair
 ||| impossibility proofs for 11 constructors (110 cases). The Eq instance

@@ -6,23 +6,13 @@
 // Provides theme management (light/dark/custom) via CSS injection into webviews.
 // Themes are applied by injecting CSS into the document head via JavaScript.
 //
-// Thread-safe: uses the platform's main-thread marshaling (g_idle_add on GTK).
+// Call theme application on the webview's UI thread, as for gossamer_eval.
 //
 
 const std = @import("std");
 const main = @import("main.zig");
 
 const Result = main.Result;
-
-/// Set the thread-local error from main.zig.
-fn setError(msg: []const u8) void {
-    main.setError(msg);
-}
-
-/// Clear the thread-local error from main.zig.
-fn clearError() void {
-    main.clearError();
-}
 
 // ===========================================================================
 // Theme Definitions
@@ -122,10 +112,6 @@ fn themeCSS(kind: ThemeKind, custom_css: ?[*:0]const u8) [*:0]const u8 {
 /// Apply a theme to a webview by injecting CSS into the document head.
 /// Uses JavaScript to create a style element and append it to the head.
 ///
-/// The injection is thread-safe: it uses the platform's main-thread mechanism
-/// (g_idle_add on GTK, dispatch_async on Cocoa, etc.) to ensure the JS runs
-/// on the correct thread.
-///
 /// Parameters:
 ///   handle_ptr - The GossamerHandle pointer (as u64)
 ///   kind - The predefined theme kind
@@ -135,95 +121,33 @@ fn themeCSS(kind: ThemeKind, custom_css: ?[*:0]const u8) [*:0]const u8 {
 ///   Result.ok on success, error code on failure
 pub export fn gossamer_theme_apply(handle_ptr: u64, kind: ThemeKind, custom_css: ?[*:0]const u8) Result {
     if (main.ptrFromU64(handle_ptr) == null) {
-        setError("Theme apply: null handle");
+        main.setError("Theme apply: null handle");
         return .null_pointer;
     }
 
-    const css = themeCSS(kind, custom_css);
-
-    // Escape the CSS for JavaScript string literal
-    // Replace backslashes, single quotes, double quotes, and newlines
-    var escaped: [4096]u8 = undefined;
-    var i: usize = 0;
-    var j: usize = 0;
-
-    while (css[i] != 0 and j < escaped.len - 10) : (i += 1) {
-        switch (css[i]) {
-            '\\' => {
-                escaped[j] = '\\';
-                j += 1;
-                escaped[j] = '\\';
-                j += 1;
-            },
-            '"' => {
-                escaped[j] = '\\';
-                j += 1;
-                escaped[j] = '"';
-                j += 1;
-            },
-            '\'' => {
-                escaped[j] = '\\';
-                j += 1;
-                escaped[j] = '\'';
-                j += 1;
-            },
-            '\n' => {
-                escaped[j] = '\\';
-                j += 1;
-                escaped[j] = 'n';
-                j += 1;
-            },
-            '\r' => {
-                escaped[j] = '\\';
-                j += 1;
-                escaped[j] = 'r';
-                j += 1;
-            },
-            else => {
-                escaped[j] = css[i];
-                j += 1;
-            },
-        }
-    }
-    escaped[j] = 0;
-
-    // Build the JavaScript to inject CSS
-    var js: [5120]u8 = undefined;
-    const js_prefix = "(function() { var style = document.createElement('style'); style.id = 'gossamer-theme'; var existing = document.getElementById('gossamer-theme'); if (existing) { existing.remove(); } style.textContent = '";
-    const js_suffix = "'; document.head.appendChild(style); })();";
-
-    // Copy prefix
-    var k: usize = 0;
-    var m: usize = 0;
-    while (js_prefix[m] != 0 and k < js.len - 1) : (m += 1) {
-        js[k] = js_prefix[m];
-        k += 1;
+    const css = std.mem.span(themeCSS(kind, custom_css));
+    if (!std.unicode.utf8ValidateSlice(css)) {
+        main.setError("Theme apply: CSS must be valid UTF-8");
+        return .invalid_param;
     }
 
-    // Copy escaped CSS
-    m = 0;
-    while (escaped[m] != 0 and k < js.len - 1) : (m += 1) {
-        js[k] = escaped[m];
-        k += 1;
-    }
-
-    // Copy suffix
-    m = 0;
-    while (js_suffix[m] != 0 and k < js.len - 1) : (m += 1) {
-        js[k] = js_suffix[m];
-        k += 1;
-    }
-    js[k] = 0;
-
-    // Evaluate the JavaScript
-    const result = main.gossamer_eval(handle_ptr, js[0..k :0].ptr);
-    if (result != .ok) {
-        // Error already set by eval
-        return result;
-    }
-
-    clearError();
-    return .ok;
+    // JSON encodes the complete stylesheet as a single JavaScript string.
+    const allocator = std.heap.c_allocator;
+    const js = std.fmt.allocPrintSentinel(allocator,
+        \\(function() {{
+        \\  const style = document.createElement('style');
+        \\  style.id = 'gossamer-theme';
+        \\  style.textContent = {f};
+        \\  const old = document.getElementById(style.id);
+        \\  if (old) old.remove();
+        \\  document.head.appendChild(style);
+        \\}})();
+    , .{std.json.fmt(css, .{})}, 0) catch {
+        main.setError("Theme apply: out of memory building stylesheet");
+        return .out_of_memory;
+    };
+    defer allocator.free(js);
+    return main.gossamer_eval(handle_ptr, js.ptr);
 }
 
 /// Set the theme to light mode.

@@ -197,6 +197,15 @@ GossamerResult gossamer_navigate(GossamerHandle handle, const char* url);
 /// Returns GOSSAMER_OK on success, or an error code on failure.
 GossamerResult gossamer_eval(GossamerHandle handle, const char* js);
 
+/// Evaluate a script on the GTK UI thread. On OK, keep pumping its main
+/// context and keep context alive until exactly one callback, even on close.
+/// The JSON string is borrowed until callback return. JSON null is "null".
+/// Errors (including undefined) and retired documents deliver a NULL pointer.
+/// Rejected submissions never call back. Other backends return WEBVIEW_UNAVAILABLE.
+typedef void (*GossamerEvalJsonFn)(GossamerResult result, const char *json, void *context);
+GossamerResult gossamer_eval_json(GossamerHandle handle, const char *js,
+                                  GossamerEvalJsonFn callback, void *context);
+
 // ===========================================================================
 // Window Control
 // ===========================================================================
@@ -426,7 +435,8 @@ int32_t gossamer_theme_system_detect(void);
 ///   message - The message to announce (UTF-8 null-terminated)
 ///   politeness - "polite" or "assertive" (controls interruption behavior)
 ///
-/// Returns GOSSAMER_OK on success, or an error code on failure.
+/// GOSSAMER_OK means submission succeeded. Speech depends on the client.
+/// Each announcement updates the live region's priority.
 GossamerResult gossamer_a11y_announce(GossamerHandle handle, const char* message, const char* politeness);
 
 /// Set the ARIA live region politeness mode.
@@ -437,6 +447,9 @@ GossamerResult gossamer_a11y_set_politeness(GossamerHandle handle, const char* p
 /// Useful for keyboard navigation and accessibility.
 GossamerResult gossamer_a11y_focus(GossamerHandle handle, const char* selector);
 
+/// Read the current document's media preferences on the UI thread. WebKitGTK
+/// populates these asynchronously and tracks changes without polling. Both
+/// getters return -1 while pending, on error or on an unsupported backend.
 /// Check if the user prefers reduced motion.
 /// Returns 1 for prefers-reduced-motion, 0 for no-preference, -1 on error.
 int32_t gossamer_a11y_prefers_reduced_motion(GossamerHandle handle);
