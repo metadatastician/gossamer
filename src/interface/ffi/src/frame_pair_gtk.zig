@@ -1086,13 +1086,18 @@ fn installSession(s: *Session, a: *Handle, b: *Handle) bool {
         install(f);
     }
     gossamer_pins_pair(a.webview.shutter.pins, b.webview.shutter.pins);
-    // The application requested a pair. Leave a short initial drag between them.
+    // Preserve each project's requested size when both windows fit. Leave a
+    // 34px drag gap and shrink the wider frame first on smaller displays.
     const screen = gtk.getScreenSize(&a.webview);
-    const width: c_int = @intCast(@max(240, @min(600, screen[0] / 2 -| 22)));
-    const height: c_int = @intCast(@max(180, @min(620, screen[1] / 2 + 40)));
-    for (&s.frames, 0..) |*f, i| {
-        c.gtk_window_resize(@ptrCast(f.window()), width, height);
-        place(f.window(), if (i == 0) 8 else width + 42, if (i == 0) 60 else 90);
+    const available: c_int = @intCast(@max(480, screen[0] -| 50));
+    const max_height: c_int = @intCast(@max(180, screen[1] -| 150));
+    var sizes = [_]Size{ size(a.webview.window), size(b.webview.window) };
+    const half = @divTrunc(available, 2);
+    sizes[0].w = @min(sizes[0].w, @max(half, available - sizes[1].w));
+    sizes[1].w = @min(sizes[1].w, available - sizes[0].w);
+    for (&s.frames, sizes, 0..) |*f, shape, i| {
+        c.gtk_window_resize(@ptrCast(f.window()), shape.w, @min(max_height, shape.h));
+        place(f.window(), if (i == 0) 8 else sizes[0].w + 42, if (i == 0) 60 else 90);
         connect(f.window(), "configure-event", &configured, f);
         connect(f.window(), "key-press-event", &key, f);
     }

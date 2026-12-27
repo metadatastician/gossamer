@@ -155,6 +155,7 @@ pub fn create(
         return PlatformError.WebviewCreateFailed;
     };
 
+    js_results.attach(@ptrCast(webview));
     const shutter = @import("shutter_gtk.zig").Pane.init(window, webview);
     // attachLifecycle samples the desktop shutter before the first map.
     _ = visible;
@@ -260,6 +261,16 @@ pub fn navigate(state: *WebviewState, url: [*:0]const u8) PlatformError!void {
         @ptrCast(state.webview),
         url,
     );
+}
+
+const js_results = @import("eval_gtk.zig");
+
+pub fn evalJson(state: *WebviewState, js: [*:0]const u8, callback: shell.EvalJsonFn, context: ?*anyopaque) shell.Result {
+    return js_results.evaluate(@ptrCast(state.webview), js, null, callback, context);
+}
+
+pub fn mediaPreferences(state: *WebviewState) ?u8 {
+    return js_results.preferences(@ptrCast(state.webview));
 }
 
 /// Evaluate JavaScript in the webview context.

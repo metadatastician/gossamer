@@ -3,7 +3,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-mode="${1:?expected lifecycle, layout, package, controls or accessibility}"
+mode="${1:?expected lifecycle, layout, package, workbench, controls or accessibility}"
 host="${2:?expected launcher path}"
 guest="${3:-}"
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cc -Wall -Wextra -Werror "$here/frame-close-x11.c" -lX11 -o "$work/close"
-if [[ $mode == package ]]; then
+if [[ $mode == package || $mode == workbench ]]; then
     cc "$here/../../../scripts/tests/visible-control.c" -o "$work/visible" $(pkg-config --cflags --libs atspi-2 gobject-2.0)
 fi
 trace="$work/stderr"
@@ -112,6 +112,103 @@ clip() {
     esac
     drag "$a" "$dx" "$dy"
     expect adjoining
+}
+
+gone() { ! xwininfo -id "$1" >/dev/null 2>&1; }
+
+# The two pages have different controls. Check the native response on one
+# and a title mutation on the other, including after its companion closes.
+hello_reply() {
+    [[ $("$work/visible" "$child" text 'Native reply') == '{"ok":true,"mode":"free"}' ]]
+}
+
+controls_title() {
+    [[ $(xdotool getwindowname "$1") == 'Gossamer v'* ]]
+}
+
+workbench() {
+    local a b first second edge=right aw ah bw bh survivor launcher entry windows_json
+    pattern='^Workbench - '
+    # The native and Wasm-backed single-window commands must use page one.
+    for launcher in native wasm; do
+        if [[ $launcher == wasm ]]; then
+            start /usr/share/gossamer/cli.wasm run
+        else
+            start run
+        fi
+        expect named Hello >/dev/null
+        a=$(named Hello)
+        expect "$work/visible" "$child" click 'Read window mode'
+        expect hello_reply
+        [[ $(windows | wc -l) == 1 ]]
+        "$work/close" "$a"
+        timeout 20 tail --pid="$child" -f /dev/null
+        finish 0
+        echo "PASS workbench $launcher single-window launch, reply and close"
+    done
+
+    for survivor in hello controls; do
+        start run --pair
+        expect both
+        a=$(named Hello)
+        b=$(named Controls)
+        read -r _ _ aw ah < <(rect "$a")
+        read -r _ _ bw bh < <(rect "$b")
+        (( aw < bw && ah < bh ))
+        expect "$work/visible" "$child" showing 'Read window mode'
+        expect "$work/visible" "$child" showing 'Set Title'
+        first=$a
+        second=$b
+        xdotool windowmove "$a" 60 100 windowmove "$b" "$((60+aw+38))" 100
+        sleep .3
+        clip
+        key "$a" m
+        expect hidden "$b"
+        if [[ $survivor == controls ]]; then
+            expect "$work/visible" "$child" click 'Read window mode'
+            expect hello_reply
+        fi
+        key "$a" s
+        expect mapped "$b"
+        if [[ $survivor == controls ]]; then
+            expect hello_reply
+            "$work/close" "$a"
+            expect gone "$a"
+            expect "$work/visible" "$child" click 'Set Title'
+            expect controls_title "$b"
+            "$work/close" "$b"
+        else
+            expect "$work/visible" "$child" click 'Set Title'
+            expect controls_title "$b"
+            "$work/close" "$b"
+            expect gone "$b"
+            expect mapped "$a"
+            expect "$work/visible" "$child" click 'Read window mode'
+            expect hello_reply
+            "$work/close" "$a"
+        fi
+        timeout 20 tail --pid="$child" -f /dev/null
+        finish 0
+        echo "PASS workbench, distinct sizes, clip, merge, split, $survivor survives and closes"
+    done
+
+    # A bad second page must fail before the first frame is acquired.
+    mkdir "$work/project"
+    cd "$work/project"
+    echo '<p>first</p>' > index.html
+    ln -s ../outside.html escape.html
+    echo '<p>outside</p>' > ../outside.html
+    for entry in missing.html ../outside.html escape.html https://example.invalid/page.html; do
+        printf '{"build":{"frontendDist":"."},"app":{"windows":[{},{"url":"%s"}]}}\n' "$entry" > gossamer.conf.json
+        if timeout 8 "$host" run --pair 2>"$trace"; then return 1; fi
+        grep -Eq 'cannot load current project: (InvalidWindowEntry|FileNotFound)' "$trace"
+    done
+    for windows_json in '[{},{"visible":false}]' '[{},{},{}]' '[{},{"minWidth":500,"maxWidth":400}]'; do
+        printf '{"build":{"frontendDist":"."},"app":{"windows":%s}}\n' "$windows_json" > gossamer.conf.json
+        if timeout 8 "$host" run --pair 2>"$trace"; then return 1; fi
+        grep -Eq 'cannot load current project: (FramePairRequiresVisibleDecoratedWindows|ExpectedTwoProjectWindows|InvalidWindowLimits)' "$trace"
+    done
+    echo 'PASS workbench rejects missing or out-of-root pages, hidden frames, extra slots and inconsistent limits'
 }
 
 layout() {
@@ -536,6 +633,7 @@ case "$mode" in
     controls) controls;;
     accessibility) accessibility;;
     layout|package) layout;;
+    workbench) workbench;;
     *) exit 2;;
 esac
 : > "$trace"

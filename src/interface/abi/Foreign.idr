@@ -25,6 +25,7 @@ module Gossamer.ABI.Foreign
 
 import Gossamer.ABI.Types
 import Gossamer.ABI.Layout
+import Gossamer.ABI.ForeignGen
 import Gossamer.ABI.TransmuteStateMachine
 
 %default total
@@ -110,6 +111,21 @@ prim__eval : Bits64 -> String -> PrimIO Bits32
 export
 eval : WebviewHandle -> String -> IO Result
 eval h js = do n <- primIO (prim__eval (webviewPtr h) js); pure (resOf n)
+
+||| Read the current document's motion preference without blocking the UI.
+||| Nothing means pending or unavailable.
+export
+prefersReducedMotion : {auto prf : MainThreadProof} -> WebviewHandle -> IO (Maybe Bool)
+prefersReducedMotion h = do
+  n <- primIO (prim__gossamer_a11y_prefers_reduced_motion (webviewPtr h))
+  pure (mediaPreferenceFromInt n)
+
+||| Nothing means pending or unavailable, including unsupported backends.
+export
+prefersHighContrast : {auto prf : MainThreadProof} -> WebviewHandle -> IO (Maybe Bool)
+prefersHighContrast h = do
+  n <- primIO (prim__gossamer_a11y_prefers_high_contrast (webviewPtr h))
+  pure (mediaPreferenceFromInt n)
 
 export
 %foreign "C:gossamer_set_title, libgossamer"

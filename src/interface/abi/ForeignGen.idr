@@ -248,6 +248,10 @@ export
 prim__gossamer_eval : Bits64 -> String -> PrimIO Bits32
 
 export
+%foreign "C:gossamer_eval_json, libgossamer"
+prim__gossamer_eval_json : Bits64 -> String -> Bits64 -> Bits64 -> PrimIO Bits32
+
+export
 %foreign "C:gossamer_frame_gtk_apply, libgossamer"
 prim__gossamer_frame_gtk_apply : Bits64 -> Bits32 -> Bits8 -> PrimIO Bits8
 
