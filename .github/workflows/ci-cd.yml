@@ -25,6 +25,7 @@ on:
     types: [checks_requested]
   push:
     branches: [main, master, develop]
+    tags: ['v*']
   pull_request:
     branches: [main, master, develop]
   workflow_dispatch:
@@ -63,6 +64,9 @@ jobs:
         uses: goto-bus-stop/setup-zig@v2.2.1
         with:
           version: 0.15.2
+
+      - name: Test release version and package checks
+        run: bash scripts/tests/release-manifest.sh
 
       - name: Check Zig formatting
         run: zig fmt --check src/interface/ffi/build.zig cli/build.zig cli/launcher/build.zig
@@ -170,6 +174,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [build-linux]
+    outputs:
+      artifact-id: ${{ steps.linux-packages.outputs.artifact-id }}
+      checksums: ${{ steps.linux-hashes.outputs.checksums }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -217,6 +224,18 @@ jobs:
           just package-deb
           just package-rpm
           (cd dist/linux && sha256sum -- *.deb) | tee "$RUNNER_TEMP/candidate.sha256"
+
+      - name: Check Linux package identities and record the build digests
+        id: linux-hashes
+        working-directory: dist/linux
+        run: |
+          deb=( *.deb )
+          test "${#deb[@]}" -eq 1
+          test "$(dpkg-deb -W --showformat='${Package}_${Version}_${Architecture}.deb' "${deb[0]}")" = "${deb[0]}"
+          for package in *.rpm; do
+            test "$(rpm -qp --queryformat '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' "$package")" = "$package"
+          done
+          echo "checksums=$(sha256sum -- *.deb *.rpm | base64 -w0)" >> "$GITHUB_OUTPUT"
 
       - name: Install the Debian candidate
         id: install-deb
@@ -304,6 +323,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     needs: [build-macos]
+    outputs:
+      artifact-id: ${{ steps.macos-package.outputs.artifact-id }}
+      checksums: ${{ steps.macos-hashes.outputs.checksums }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -319,7 +341,15 @@ jobs:
       - name: Build macOS package
         run: just package-macos
 
+      - name: Record the disk image digest
+        id: macos-hashes
+        working-directory: dist/macos
+        run: |
+          hashes=$(shasum -a 256 -- *.dmg | base64 | tr -d '\n')
+          echo "checksums=$hashes" >> "$GITHUB_OUTPUT"
+
       - name: Upload package as artifact
+        id: macos-package
         uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-package
@@ -359,63 +389,57 @@ jobs:
           path: site/dist/
 
   # ===========================================================================
-  # Stage 7: Release
+  # Stage 7: Verify the exact artifacts after all acceptance jobs have passed.
   # ===========================================================================
-  
-  release:
-    name: Create Release
+
+  release-inputs:
+    name: Verify release packages and checksums
+    needs: [package-linux, package-macos, build-windows, docs]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    needs: [build-linux, build-macos, build-windows, package-linux, package-macos, docs]
-    if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-      packages: write
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.manifest.outputs.tag }}
+      subjects: ${{ steps.manifest.outputs.subjects }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v8.0.2
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
         with:
-          path: artifacts
-
-      - name: Create release tag
-        id: tag
+          artifact-ids: ${{ needs.package-linux.outputs.artifact-id }},${{ needs.package-macos.outputs.artifact-id }}
+          merge-multiple: true
+          path: packages
+      - name: Match downloaded packages to the builders and the release version
+        id: manifest
+        env:
+          LINUX_HASHES: ${{ needs.package-linux.outputs.checksums }}
+          MACOS_HASHES: ${{ needs.package-macos.outputs.checksums }}
         run: |
-          # Get version from main.zig
-          VERSION=$(grep '^const VERSION' src/interface/ffi/src/main.zig | head -1 | cut -d'"' -f2)
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Creating release for v$VERSION"
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.1.0
+          tag=''
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag=$GITHUB_REF_NAME; fi
+          bash scripts/release-manifest.sh packages "$tag" > SHA256SUMS
+          printf '%s' "${LINUX_HASHES:?}" | base64 -d > builder.sha256
+          printf '%s' "${MACOS_HASHES:?}" | base64 -d >> builder.sha256
+          diff -u builder.sha256 SHA256SUMS
+          cat SHA256SUMS
+          echo "subjects=$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          tag_name: v${{ steps.tag.outputs.version }}
-          name: Gossamer v${{ steps.tag.outputs.version }}
-          draft: true
-          prerelease: true
-          files: |
-            artifacts/linux-packages/*.deb
-            artifacts/linux-packages/*.rpm
-            artifacts/macos-package/*.dmg
-          body: |
-            ## Gossamer v${{ steps.tag.outputs.version }}
-            
-            A linearly-typed webview shell with provable resource safety.
-            
-            **Changes:**
-            - See CHANGELOG.md for details
-            
-            **Assets:**
-            - Debian package (.deb)
-            - RPM package (.rpm)
-            - macOS disk image (.dmg)
-            
-            **Verification:**
-            See the completed jobs and artifacts for this exact revision:
-            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            This is a draft prerelease, not production-beta qualification.
-            Native microphone/camera and real media acceptance remain unqualified.
+          name: release-checksums
+          path: SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    needs: [release-inputs, package-linux, package-macos]
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && inputs.prepare_release && github.ref == 'refs/heads/main')
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-inputs.outputs.tag }}
+      subjects: ${{ needs.release-inputs.outputs.subjects }}
+      artifact-ids: ${{ needs.package-linux.outputs.artifact-id }},${{ needs.package-macos.outputs.artifact-id }}
