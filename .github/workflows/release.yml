@@ -50,17 +50,31 @@ jobs:
 
   provenance:
     if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: Attest the four verified package digests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      actions: read
+      contents: read
       id-token: write
-      contents: write
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
-    with:
-      base64-subjects: ${{ inputs.subjects }}
-      # The generator's prebuilt binary requires a tag ref. Build the pinned SHA.
-      compile-generator: true
-      provenance-name: gossamer.intoto.jsonl
-      upload-assets: false
+      attestations: write
+    steps:
+      - name: Restore the verified checksum manifest
+        env:
+          SUBJECTS: ${{ inputs.subjects }}
+        run: printf '%s' "${SUBJECTS:?}" | base64 -d > SHA256SUMS
+      - uses: actions/attest@v4.2.2
+        id: attest
+        with:
+          subject-checksums: SHA256SUMS
+      - name: Save the signed attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: install -m 0644 "$BUNDLE" gossamer.sigstore.json
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gossamer-provenance
+          path: gossamer.sigstore.json
+          if-no-files-found: error
 
   draft:
     name: Stage the verified packages for release review
@@ -87,7 +101,7 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         if: github.ref_type == 'tag'
         with:
-          name: gossamer.intoto.jsonl
+          name: gossamer-provenance
           path: provenance
       - name: Verify every attachment and create a draft
         env:
@@ -105,8 +119,8 @@ jobs:
           flags=(--draft --target "$GITHUB_SHA")
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$GITHUB_REF_NAME" = "$TAG"
-            test -s provenance/gossamer.intoto.jsonl
-            assets+=(provenance/gossamer.intoto.jsonl)
+            test -s provenance/gossamer.sigstore.json
+            assets+=(provenance/gossamer.sigstore.json)
             flags+=(--verify-tag)
           fi
           if [[ "$TAG" == *-* || "$GITHUB_REF_TYPE" != tag ]]; then flags+=(--prerelease); fi

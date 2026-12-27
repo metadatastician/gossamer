@@ -438,6 +438,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release-inputs.outputs.tag }}
