@@ -19,7 +19,7 @@
   :canonical-name "gossamer"
   :beholding-chora #u5"estate/chora"
   :repo-uuid #u8"gv-clade-index:github.com/metadatastician/gossamer"
-  ; The canon pin: which release of hyperpolymath/standards canon.lock this
+  ; The canon pin: which release of metadatastician/standards canon.lock this
   ; repo implements. It is the ONLY canon pin in this deed (deed_canon
   ; refuses zero or two); the (rsr-profile) clause below declares
   ; capabilities and carries no pin. It moved here so the pin could follow a
@@ -30,9 +30,9 @@
   ; equal canon.lock [canon.artifacts]; canon.lock [canon.lockstep].order is
   ; spine-adopts-then-canon-releases, so this clause moves FIRST.
   (canon
-    :version "2.1.2"
-    :criteria-sha256 "6a5aa8857bd0d0d58ef48827938ca17c251b6b854dacf59d306388d61694d82a"
-    :gates-sha256 "e70efd2f53c9445e30da4baf770366f04a4a84ffd844a01426e587e565b53e6a"
+    :version "2.2.2"
+    :criteria-sha256 "1da09910551dd6499234895734a80fbe0a26202d3d2fa3a10186cd5eacc88ae5"
+    :gates-sha256 "54610111427ff2a2bffc7eba15da7dd1fa770a0fcf57ff43b23704170c1d8b1e"
     :lockstep-since "2026-09-17"
     ; A canon change this repo cannot satisfy is a change made in the WRONG
     ; ORDER, not a rejected change: land the spine's adoption first, then the
